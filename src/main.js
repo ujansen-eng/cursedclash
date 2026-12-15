@@ -18,6 +18,8 @@ const firebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID
 };
+console.log('Firebase auth domain:', firebaseConfig.authDomain);
+console.log('Current website:', window.location.hostname);
 
 // Firebase diagnostics
 console.log(
