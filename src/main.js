@@ -61,7 +61,9 @@ if (Object.values(firebaseConfig).every(Boolean)) {
     'Configure Firebase first (see README)';
 }
 
-const socket = io({ autoConnect: true });
+const socket = io('https://cursedclash-s5xj.onrender.com', {
+  autoConnect: true
+});
 
 const $ = selector => document.querySelector(selector);
 
