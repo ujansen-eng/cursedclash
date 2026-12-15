@@ -1,71 +1,19 @@
 
 import * as THREE from 'three';
 import { io } from 'socket.io-client';
-import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  onAuthStateChanged
-} from 'firebase/auth';
 import './style.css';
 
-// Firebase configuration
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID
-};
-console.log('Firebase auth domain:', firebaseConfig.authDomain);
-console.log('Current website:', window.location.hostname);
-
-// Firebase diagnostics
-console.log(
-  'Firebase API key loaded:',
-  firebaseConfig.apiKey ? 'YES' : 'NO'
+// Guest identity
+const guestId = 'guest_' + (
+  crypto.randomUUID
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2)
 );
-console.log('Firebase project:', firebaseConfig.projectId);
 
-// Authentication
-let auth = null;
-let currentUser = null;
-
-if (Object.values(firebaseConfig).every(Boolean)) {
-  try {
-    auth = getAuth(initializeApp(firebaseConfig));
-
-    onAuthStateChanged(auth, user => {
-      currentUser = user;
-
-      document.querySelector('#account-status').textContent =
-        user ? user.displayName : 'Not signed in';
-
-      document.querySelector('#auth-button').textContent =
-        user ? 'Sign out' : 'Sign in with Google';
-
-      if (user) {
-        socket.emit('profile:hello', {
-          uid: user.uid,
-          name: user.displayName || 'Player'
-        });
-      }
-    });
-  } catch (error) {
-    console.error('Firebase initialization error:', error);
-  }
-} else {
-  document.querySelector('#account-status').textContent =
-    'Firebase setup needed';
-
-  document.querySelector('#auth-button').title =
-    'Configure Firebase first (see README)';
-}
-
-const socket = io('https://cursedclash-s5xj.onrender.com', {
-  autoConnect: true
-});
+let currentUser = {
+  uid: guestId,
+  displayName: 'Guest_' + Math.floor(1000 + Math.random() * 9000)
+};
 
 const $ = selector => document.querySelector(selector);
 
@@ -79,32 +27,29 @@ function toast(message) {
   );
 }
 
+function playerInfo() {
+  return {
+    uid: currentUser.uid,
+    name: currentUser.displayName
+  };
+}
+
 function requireLogin() {
-  if (!currentUser) {
-    toast('Sign in with Google first. Configure Firebase using README.md.');
-    return false;
-  }
   return true;
 }
 
-$('#auth-button').onclick = async () => {
-  if (!auth) {
-    return toast('Firebase is not configured yet. Follow README.md.');
-  }
-
-  try {
-    if (currentUser) {
-      await signOut(auth);
-    } else {
-      await signInWithPopup(auth, new GoogleAuthProvider());
-    }
-  } catch (error) {
-    console.error('Google sign-in error:', error);
-    toast(error.message || 'Google sign-in failed');
-  }
+// Guest account UI
+$('#account-status').textContent = currentUser.displayName;
+$('#auth-button').textContent = 'Playing as Guest';
+$('#auth-button').onclick = () => {
+  toast('You are playing as a guest!');
 };
 
 // Socket connection
+const socket = io('https://cursedclash-s5xj.onrender.com', {
+  autoConnect: true
+});
+
 socket.on('connect', () => {
   $('#connection-state').innerHTML = '<i class="ok"></i> Connected';
   socket.emit('lobbies:list');
@@ -112,6 +57,11 @@ socket.on('connect', () => {
 
 socket.on('disconnect', () => {
   $('#connection-state').innerHTML = '<i class="bad"></i> Disconnected';
+});
+
+socket.on('connect_error', error => {
+  console.error('Socket connection error:', error);
+  toast('Server connection failed. Please try again.');
 });
 
 socket.on('lobbies:update', rooms => {
@@ -150,7 +100,10 @@ socket.on('room:members', members => {
     members.map(member => member.name).join(' · ');
 });
 
-socket.on('match:started', () => toast('Match starting! Multiplayer combat is the next development stage.'));
+socket.on('match:started', () =>
+  toast('Match starting! Multiplayer combat is the next development stage.')
+);
+
 socket.on('friend:notice', message => toast(message));
 
 function escapeHtml(value) {
@@ -164,18 +117,10 @@ function escapeHtml(value) {
 }
 
 function joinRoom(id) {
-  if (!requireLogin()) return;
   socket.emit('room:join-public', {
     id,
     player: playerInfo()
   });
-}
-
-function playerInfo() {
-  return {
-    uid: currentUser.uid,
-    name: currentUser.displayName || 'Player'
-  };
 }
 
 function showRoom(code, members = []) {
@@ -186,18 +131,14 @@ function showRoom(code, members = []) {
 }
 
 $('#quick-play').onclick = () => {
-  if (!requireLogin()) return;
   socket.emit('room:quick-play', { player: playerInfo() });
 };
 
 $('#create-private').onclick = () => {
-  if (!requireLogin()) return;
   socket.emit('room:create-private', { player: playerInfo() });
 };
 
 $('#join-private').onclick = () => {
-  if (!requireLogin()) return;
-
   socket.emit('room:join-private', {
     code: $('#room-code').value.trim().toUpperCase(),
     player: playerInfo()
@@ -217,8 +158,6 @@ $('#copy-code').onclick = async () => {
 $('#start-match').onclick = () => socket.emit('room:start');
 
 $('#add-friend').onclick = () => {
-  if (!requireLogin()) return;
-
   const name = $('#friend-name').value.trim();
 
   if (!name) return toast('Enter a username first');
@@ -255,10 +194,7 @@ scene.background = new THREE.Color(0x090d19);
 scene.fog = new THREE.FogExp2(0x090d19, 0.035);
 
 const camera = new THREE.PerspectiveCamera(
-  48,
-  innerWidth / innerHeight,
-  0.1,
-  100
+  48, innerWidth / innerHeight, 0.1, 100
 );
 
 camera.position.set(0, 7, 17);
