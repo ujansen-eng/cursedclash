@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090d19" />
+  <title>Sorcerer Showdown</title>
+</head>
+<body>
+  <div id="app">
+    <div id="scene"></div>
+    <div class="vignette"></div>
+    <header class="topbar">
+      <a class="brand" href="#"><span class="brand-mark">✦</span> SORCERER <b>SHOWDOWN</b></a>
+      <div class="account"><span id="account-status">Not signed in</span><button id="auth-button" class="outline">Sign in with Google</button></div>
+    </header>
+
+    <main class="layout">
+      <section class="hero">
+        <div class="eyebrow"><span class="live-dot"></span> ONLINE ARENA · EARLY ACCESS</div>
+        <h1>ENTER THE<br><span>SHOWDOWN.</span></h1>
+        <p>Choose your fighter. Find your rivals. Make your mark.</p>
+        <div class="hero-actions">
+          <button id="quick-play" class="primary">QUICK PLAY <span>↗</span></button>
+          <button id="create-private" class="secondary">CREATE PRIVATE ROOM</button>
+        </div>
+        <div class="fighters">
+          <div class="fighter active"><i class="orb blue"></i><div><b>VOID MAGE</b><small>Barrier · Gravity · Teleport</small></div></div>
+          <div class="fighter"><i class="orb orange"></i><div><b>BRAWLER</b><small>Combos · Spark strikes</small></div></div>
+          <div class="fighter"><i class="orb green"></i><div><b>GAMBLER</b><small>Luck · Buffs · Barrage</small></div></div>
+        </div>
+      </section>
+
+      <aside class="panels">
+        <section class="panel">
+          <div class="panel-heading"><div><span class="eyebrow">PLAY YOUR WAY</span><h2>Find a lobby</h2></div><span class="pill">LIVE</span></div>
+          <div class="lobby-tabs"><button class="tab selected" data-tab="public">PUBLIC</button><button class="tab" data-tab="private">PRIVATE</button></div>
+          <div id="public-view">
+            <div class="lobby-toolbar"><span>OPEN ROOMS</span><button id="refresh" class="text-button">↻ Refresh</button></div>
+            <div id="lobby-list" class="lobby-list"><div class="empty">Connecting to arena server…</div></div>
+          </div>
+          <div id="private-view" class="hidden">
+            <label for="room-code">ROOM CODE</label>
+            <div class="join-row"><input id="room-code" maxlength="8" placeholder="ENTER CODE"><button id="join-private" class="primary small">JOIN</button></div>
+            <p class="hint">Private rooms are only visible to people with the code or an invite.</p>
+          </div>
+          <div class="panel-bottom"><span id="connection-state"><i></i> Connecting</span><span>REGION: AUTO</span></div>
+        </section>
+
+        <section class="panel friends-panel">
+          <div class="panel-heading"><div><span class="eyebrow">YOUR CREW</span><h2>Friends</h2></div><span class="count" id="friend-count">0</span></div>
+          <div class="add-friend"><input id="friend-name" placeholder="Search username"><button id="add-friend" class="secondary small">ADD</button></div>
+          <div id="friends-list" class="empty">Sign in to start building your friends list.</div>
+          <p class="hint">Friend requests and saved friends will be connected to your account in the next backend setup stage.</p>
+        </section>
+      </aside>
+    </main>
+
+    <div id="room-modal" class="modal hidden">
+      <div class="modal-card"><button id="close-modal" class="close">×</button><span class="eyebrow">ROOM CREATED</span><h2>Invite your friends.</h2><p>Share this code so they can join your private lobby.</p><div class="code-display" id="created-code">------</div><button id="copy-code" class="primary">COPY ROOM CODE</button><div id="room-members" class="members"></div><button id="start-match" class="secondary">START MATCH</button></div>
+    </div>
+    <div id="toast" class="toast"></div>
+    <footer>© 2026 SORCERER SHOWDOWN <span>BUILT FOR THE NEXT FIGHT.</span></footer>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
