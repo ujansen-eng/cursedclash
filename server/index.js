@@ -18,6 +18,7 @@ const PORT = process.env.PORT || 3000;
 
 const rooms = new Map();
 const players = new Map();
+const validFighters = new Set(['void-mage', 'brawler', 'gambler']);
 
 function makeCode() {
   return randomBytes(3).toString('hex').toUpperCase();
@@ -28,6 +29,11 @@ function cleanName(name) {
     .replace(/[<>]/g, '')
     .trim()
     .slice(0, 20) || 'Player';
+}
+
+function cleanFighter(fighter) {
+  const id = String(fighter || '');
+  return validFighters.has(id) ? id : 'void-mage';
 }
 
 function publicRooms() {
@@ -49,7 +55,8 @@ function updateMembers(room) {
   io.to(room.id).emit(
     'room:members',
     [...room.members.values()].map(player => ({
-      name: player.name
+      name: player.name,
+      fighter: player.fighter
     }))
   );
 }
@@ -93,7 +100,8 @@ function joinRoom(socket, room, player) {
 
   const member = {
     uid: String(player.uid || socket.id).slice(0, 100),
-    name: cleanName(player.name)
+    name: cleanName(player.name),
+    fighter: cleanFighter(player.fighter)
   };
 
   room.members.set(socket.id, member);
@@ -234,4 +242,3 @@ app.get('/', (req, res) => {
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`Server listening on port ${PORT}`);
 });
-
