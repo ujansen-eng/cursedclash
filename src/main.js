@@ -3,6 +3,12 @@ import * as THREE from 'three';
 import { io } from 'socket.io-client';
 import './style.css';
 
+let firebaseSdk = null;
+let auth = null;
+let db = null;
+let firebaseInitPromise = null;
+let authReady = false;
+
 // Guest identity
 const guestId = 'guest_' + (
   crypto.randomUUID
@@ -10,10 +16,16 @@ const guestId = 'guest_' + (
     : Math.random().toString(36).slice(2)
 );
 
-let currentUser = {
+const guestUser = {
   uid: guestId,
   displayName: 'Guest_' + Math.floor(1000 + Math.random() * 9000)
 };
+let currentUser = { ...guestUser };
+let authenticatedUser = null;
+let profileReady = false;
+let profileExists = false;
+let selectionRevision = 0;
+let profileWriteQueue = Promise.resolve();
 
 const $ = selector => document.querySelector(selector);
 
@@ -54,6 +66,7 @@ function selectFighter(card) {
   if (!fighterNames.has(card.dataset.fighter)) return;
 
   selectedFighter = card.dataset.fighter;
+  selectionRevision += 1;
   try {
     localStorage.setItem('cursedclash:selected-fighter', selectedFighter);
   } catch {
@@ -62,6 +75,7 @@ function selectFighter(card) {
 
   syncFighterSelection();
   toast(`${fighterDisplayName(selectedFighter)} selected`);
+  savePlayerProfile().catch(handleProfileSaveError);
 }
 
 syncFighterSelection();
@@ -88,12 +102,159 @@ function playerInfo() {
   };
 }
 
-// Guest account UI
-$('#account-status').textContent = currentUser.displayName;
-$('#auth-button').textContent = 'Playing as Guest';
-$('#auth-button').onclick = () => {
-  toast('You are playing as a guest!');
-};
+function cleanDisplayName(name) {
+  return String(name || 'Player')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, 20) || 'Player';
+}
+
+function updateAccountUi() {
+  $('#account-status').textContent = currentUser.displayName;
+
+  const button = $('#auth-button');
+  button.textContent = !authReady
+    ? 'SIGN IN WITH GOOGLE'
+    : !auth
+      ? 'SIGN-IN UNAVAILABLE'
+    : authenticatedUser
+      ? 'SIGN OUT'
+      : 'SIGN IN WITH GOOGLE';
+  button.setAttribute(
+    'aria-label',
+    authenticatedUser
+      ? `Sign out ${currentUser.displayName}`
+      : 'Sign in with Google to save your profile'
+  );
+}
+
+function savePlayerProfile() {
+  if (!firebaseSdk || !db || !authenticatedUser || !profileReady) {
+    return Promise.resolve();
+  }
+
+  const uid = authenticatedUser.uid;
+  const profile = {
+    displayName: cleanDisplayName(currentUser.displayName),
+    selectedFighter,
+    updatedAt: firebaseSdk.serverTimestamp()
+  };
+
+  if (!profileExists) profile.createdAt = firebaseSdk.serverTimestamp();
+
+  const save = profileWriteQueue
+    .catch(() => {})
+    .then(() => firebaseSdk.setDoc(
+      firebaseSdk.doc(db, 'profiles', uid),
+      profile,
+      { merge: true }
+    ));
+
+  profileWriteQueue = save.then(() => {
+    if (authenticatedUser?.uid === uid) profileExists = true;
+  });
+
+  return profileWriteQueue;
+}
+
+function handleProfileSaveError(error) {
+  console.error('Cloud profile save failed:', error);
+  toast('Could not save your profile. Try again shortly.');
+}
+
+async function handleAuthStateChanged(user) {
+  const wasSignedIn = Boolean(authenticatedUser);
+  const revisionAtLoad = selectionRevision;
+  authenticatedUser = user || null;
+  profileReady = false;
+  profileExists = false;
+
+  if (!user) {
+    currentUser = { ...guestUser };
+    $('#friends-list').textContent = 'Sign in to start building your friends list.';
+    updateAccountUi();
+    if (wasSignedIn) toast('Signed out.');
+    socket.emit('profile:hello', playerInfo());
+    return;
+  }
+
+  currentUser = {
+    uid: user.uid,
+    displayName: cleanDisplayName(user.displayName || user.email?.split('@')[0])
+  };
+  updateAccountUi();
+
+  try {
+    const profileRef = firebaseSdk.doc(db, 'profiles', user.uid);
+    const snapshot = await firebaseSdk.getDoc(profileRef);
+    profileExists = snapshot.exists();
+
+    if (
+      profileExists &&
+      selectionRevision === revisionAtLoad &&
+      fighterNames.has(snapshot.data().selectedFighter)
+    ) {
+      selectedFighter = snapshot.data().selectedFighter;
+      syncFighterSelection();
+      try {
+        localStorage.setItem('cursedclash:selected-fighter', selectedFighter);
+      } catch {
+        // The cloud profile remains the saved source if local storage is unavailable.
+      }
+    }
+
+    profileReady = true;
+    await savePlayerProfile();
+    $('#friends-list').textContent = 'Your profile is saved. Friends are coming later.';
+    if (!wasSignedIn) toast('Signed in. Your profile is saved.');
+  } catch (error) {
+    console.error('Could not load the cloud profile:', error);
+    profileReady = true;
+    $('#friends-list').textContent = 'Signed in, but cloud saves are unavailable right now.';
+    toast('Signed in, but your profile could not be loaded.');
+  }
+
+  updateAccountUi();
+  socket.emit('profile:hello', playerInfo());
+}
+
+async function toggleAuthentication() {
+  if (firebaseInitPromise) await firebaseInitPromise;
+
+  if (!auth) {
+    toast('Google sign-in is not configured for this deployment.');
+    return;
+  }
+
+  const button = $('#auth-button');
+  button.disabled = true;
+
+  try {
+    if (authenticatedUser) {
+      await firebaseSdk.signOut(auth);
+    } else {
+      await firebaseSdk.signInWithPopup(
+        auth,
+        new firebaseSdk.GoogleAuthProvider()
+      );
+    }
+  } catch (error) {
+    console.error('Google sign-in error:', error);
+    if (error.code === 'auth/popup-closed-by-user') {
+      toast('Sign-in was cancelled.');
+    } else if (error.code === 'auth/unauthorized-domain') {
+      toast('This site needs to be added to Firebase authorized domains.');
+    } else {
+      toast('Google sign-in failed. Please try again.');
+    }
+  } finally {
+    button.disabled = false;
+    updateAccountUi();
+  }
+}
+
+$('#auth-button').onclick = toggleAuthentication;
+updateAccountUi();
 
 // Socket connection
 const socket = io('https://cursedclash-s5xj.onrender.com', {
@@ -102,6 +263,7 @@ const socket = io('https://cursedclash-s5xj.onrender.com', {
 
 socket.on('connect', () => {
   $('#connection-state').innerHTML = '<i class="ok"></i> Connected';
+  socket.emit('profile:hello', playerInfo());
   socket.emit('lobbies:list');
 });
 
@@ -157,6 +319,36 @@ socket.on('match:started', () =>
 );
 
 socket.on('friend:notice', message => toast(message));
+
+async function initializeFirebaseAuth() {
+  try {
+    firebaseSdk = await import('./firebase.js');
+    auth = firebaseSdk.auth;
+    db = firebaseSdk.db;
+
+    if (auth && db) {
+      try {
+        await firebaseSdk.setPersistence(
+          auth,
+          firebaseSdk.browserLocalPersistence
+        );
+      } catch (error) {
+        console.warn('Could not enable saved sign-in sessions:', error);
+      }
+
+      firebaseSdk.onAuthStateChanged(auth, user => {
+        void handleAuthStateChanged(user);
+      });
+    }
+  } catch (error) {
+    console.error('Could not load Firebase:', error);
+  } finally {
+    authReady = true;
+    updateAccountUi();
+  }
+}
+
+firebaseInitPromise = initializeFirebaseAuth();
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({
