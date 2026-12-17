@@ -1,45 +1,37 @@
-# Sorcerer Showdown — Browser Edition (starter)
+# Sorcerer Showdown — Browser Edition
 
-This is the first browser foundation for your Ursina game: a Three.js 3D landing scene, Google sign-in wiring, and a Socket.IO lobby server with public/private rooms.
+A browser arena prototype for the Hexbound project, built with Three.js, Vite, Socket.IO, and Firebase.
 
-## Requirements
-- Node.js 20 or newer
-- A Firebase project (free Spark plan is enough to start)
+## Features
 
-## 1. Install and run
-Open this folder in VS Code. In its terminal:
+- Animated Three.js arena with three selectable fighters.
+- Google sign-in and sign-out.
+- Signed-in profiles save a display name and selected fighter in Firestore. The saved fighter is restored on the next visit, and Firebase keeps the sign-in session in the browser.
+- Public and private lobby controls backed by the Socket.IO server.
 
-```bash
-npm install
-```
+Friends lists and multiplayer combat are planned features. Guests can play without signing in, but guest selections are kept only in that browser.
 
-Copy `.env.example` to `.env`, fill in your Firebase web-app settings, then run:
+## Run locally
 
-```bash
-npm start
-```
+Requires Node.js 20 or newer.
 
-Open http://localhost:5173 in Chrome. The lobby server runs on port 3000 and Vite proxies Socket.IO to it.
+1. Run npm install in the project folder.
+2. Copy .env.example to .env and fill in the four Firebase web app values: VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID.
+3. Run npm start, then open http://localhost:5173.
 
-## 2. Configure Google sign-in
-1. Open https://console.firebase.google.com/ and create a project named Sorcerer Showdown.
-2. In Authentication > Sign-in method, enable **Google**.
-3. In Project settings > General, add a **Web app**.
-4. Copy its config values into `.env` (the four `VITE_FIREBASE_...` values).
-5. In Authentication > Settings > Authorized domains, ensure `localhost` is listed for local testing.
+Never commit your local .env file or Firebase service-account credentials.
 
-Do not share private service-account keys or passwords. The browser config is intended to be public, but secure server-side token verification must be added before a public launch.
+## Firebase setup
 
-## Current prototype status
-- Three.js animated 3D scene and character silhouettes.
-- Google popup sign-in (after Firebase setup).
-- Public lobby listing, quick play, private room creation and room-code joining.
-- Lobby membership and owner-only start notification.
+1. In Firebase Authentication, enable the Google provider.
+2. In Authentication settings, authorize localhost and the production host hexbound-two.vercel.app.
+3. Create a Firestore database. The site stores each signed-in player's display name, selected fighter, and timestamps in profiles/{uid}.
+4. Deploy the owner-only profile rules from this repository with:
 
-## Not implemented yet (next stages)
-- Server-side Firebase ID-token verification and persistent player profiles.
-- Database-backed friend requests, accept/decline, online status and invitations.
-- Actual networked combat simulation, character selection synchronization, hit validation and anti-cheat.
-- Production deployment, HTTPS, rate limits, moderation and privacy controls.
+       npx firebase-tools deploy --only firestore:rules --project hexbound-1b361
 
-The current room server is a development prototype: it trusts the player identity sent by the browser. Do not expose it as a public production game until server-side authentication and validation are implemented.
+For Vercel, set the same four VITE_FIREBASE_... values as project environment variables and redeploy.
+
+## Prototype limits
+
+Friends lists, invitations, persistent match progress, and networked combat are not implemented yet. The lobby server currently trusts player identity sent by the browser; add server-side Firebase token verification before treating multiplayer identity as secure.
