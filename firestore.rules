@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /profiles/{userId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == userId;
+      }
+
+      function hasValidProfileFields() {
+        return request.resource.data.keys().hasAll([
+            'displayName',
+            'selectedFighter',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'displayName',
+            'selectedFighter',
+            'createdAt',
+            'updatedAt'
+          ])
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 20
+          && request.resource.data.selectedFighter in [
+            'void-mage',
+            'brawler',
+            'gambler'
+          ]
+          && request.resource.data.updatedAt is timestamp;
+      }
+
+      allow read: if isOwner();
+      allow create: if isOwner()
+        && hasValidProfileFields()
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isOwner()
+        && hasValidProfileFields()
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+  }
+}
