@@ -24,11 +24,12 @@
           <button id="quick-play" class="primary">QUICK PLAY <span>↗</span></button>
           <button id="create-private" class="secondary">CREATE PRIVATE ROOM</button>
         </div>
-        <div class="fighters">
-          <div class="fighter active"><i class="orb blue"></i><div><b>VOID MAGE</b><small>Barrier · Gravity · Teleport</small></div></div>
-          <div class="fighter"><i class="orb orange"></i><div><b>BRAWLER</b><small>Combos · Spark strikes</small></div></div>
-          <div class="fighter"><i class="orb green"></i><div><b>GAMBLER</b><small>Luck · Buffs · Barrage</small></div></div>
+        <div class="fighters" role="group" aria-label="Choose your fighter">
+          <button type="button" class="fighter active" data-fighter="void-mage" aria-pressed="true"><i class="orb blue" aria-hidden="true"></i><span><b>VOID MAGE</b><small>Barrier · Gravity · Teleport</small></span></button>
+          <button type="button" class="fighter" data-fighter="brawler" aria-pressed="false"><i class="orb orange" aria-hidden="true"></i><span><b>BRAWLER</b><small>Combos · Spark strikes</small></span></button>
+          <button type="button" class="fighter" data-fighter="gambler" aria-pressed="false"><i class="orb green" aria-hidden="true"></i><span><b>GAMBLER</b><small>Luck · Buffs · Barrage</small></span></button>
         </div>
+        <p id="fighter-status" class="fighter-status" role="status" aria-live="polite">Selected fighter: Void Mage</p>
       </section>
 
       <aside class="panels">
@@ -59,7 +60,7 @@
     <div id="room-modal" class="modal hidden">
       <div class="modal-card"><button id="close-modal" class="close">×</button><span class="eyebrow">ROOM CREATED</span><h2>Invite your friends.</h2><p>Share this code so they can join your private lobby.</p><div class="code-display" id="created-code">------</div><button id="copy-code" class="primary">COPY ROOM CODE</button><div id="room-members" class="members"></div><button id="start-match" class="secondary">START MATCH</button></div>
     </div>
-    <div id="toast" class="toast"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <footer>© 2026 SORCERER SHOWDOWN <span>BUILT FOR THE NEXT FIGHT.</span></footer>
   </div>
   <script type="module" src="/src/main.js"></script>
