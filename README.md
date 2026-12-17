@@ -1,3 +1,4 @@
+
 # Sorcerer Showdown — Browser Edition
 
 A browser arena prototype for the Hexbound project, built with Three.js, Vite, Socket.IO, and Firebase.
@@ -24,7 +25,7 @@ Never commit your local .env file or Firebase service-account credentials.
 ## Firebase setup
 
 1. In Firebase Authentication, enable the Google provider.
-2. In Authentication settings, authorize localhost and the production host hexbound-two.vercel.app.
+2. In Authentication settings, authorize localhost and the production host cursedclash.vercel.app.
 3. Create a Firestore database. The site stores each signed-in player's display name, selected fighter, and timestamps in profiles/{uid}.
 4. Deploy the owner-only profile rules from this repository with:
 
