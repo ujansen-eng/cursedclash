@@ -17,6 +17,59 @@ let currentUser = {
 
 const $ = selector => document.querySelector(selector);
 
+const fighterNames = new Map([
+  ['void-mage', 'Void Mage'],
+  ['brawler', 'Brawler'],
+  ['gambler', 'Gambler']
+]);
+const fighterCards = [...document.querySelectorAll('.fighters .fighter[data-fighter]')];
+let savedFighter = null;
+try {
+  savedFighter = localStorage.getItem('cursedclash:selected-fighter');
+} catch {
+  // Selection still works if browser storage is unavailable.
+}
+
+let selectedFighter =
+  fighterCards.find(card => card.dataset.fighter === savedFighter)?.dataset.fighter ||
+  fighterCards.find(card => card.classList.contains('active'))?.dataset.fighter ||
+  fighterCards[0]?.dataset.fighter ||
+  'void-mage';
+
+function fighterDisplayName(id) {
+  return fighterNames.get(id) || fighterNames.get('void-mage');
+}
+
+function syncFighterSelection() {
+  fighterCards.forEach(item => {
+    const isSelected = item.dataset.fighter === selectedFighter;
+    item.classList.toggle('active', isSelected);
+    item.setAttribute('aria-pressed', String(isSelected));
+  });
+
+  $('#fighter-status').textContent = `Selected fighter: ${fighterDisplayName(selectedFighter)}`;
+}
+
+function selectFighter(card) {
+  if (!fighterNames.has(card.dataset.fighter)) return;
+
+  selectedFighter = card.dataset.fighter;
+  try {
+    localStorage.setItem('cursedclash:selected-fighter', selectedFighter);
+  } catch {
+    // The selected fighter remains active until the page is closed.
+  }
+
+  syncFighterSelection();
+  toast(`${fighterDisplayName(selectedFighter)} selected`);
+}
+
+syncFighterSelection();
+
+fighterCards.forEach(card => {
+  card.addEventListener('click', () => selectFighter(card));
+});
+
 function toast(message) {
   $('#toast').textContent = message;
   $('#toast').classList.add('show');
@@ -30,12 +83,9 @@ function toast(message) {
 function playerInfo() {
   return {
     uid: currentUser.uid,
-    name: currentUser.displayName
+    name: currentUser.displayName,
+    fighter: selectedFighter
   };
-}
-
-function requireLogin() {
-  return true;
 }
 
 // Guest account UI
@@ -89,7 +139,7 @@ socket.on('lobbies:update', rooms => {
 });
 
 socket.on('room:joined', room => {
-  toast(`Joined ${room.name}`);
+  toast(`Joined ${room.name} as ${fighterDisplayName(selectedFighter)}`);
   if (room.isPrivate) showRoom(room.code, room.members);
 });
 
@@ -97,7 +147,9 @@ socket.on('room:error', message => toast(message));
 
 socket.on('room:members', members => {
   $('#room-members').textContent =
-    members.map(member => member.name).join(' · ');
+    members
+      .map(member => `${member.name} — ${fighterDisplayName(member.fighter)}`)
+      .join(' · ');
 });
 
 socket.on('match:started', () =>
