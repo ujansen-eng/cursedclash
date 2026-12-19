@@ -71,6 +71,7 @@ function makeMatchPlayer(id, member, x, z, angle) {
     dashCooldown: 0,
     dashHit: false,
     dashWasDown: false,
+    dashBack: false,
     dashDirection: { x: 0, z: 1 },
     ultimateMeter: 0,
     ultimateUntil: 0,
@@ -81,7 +82,7 @@ function makeMatchPlayer(id, member, x, z, angle) {
     isDummy: false,
     input: {
       x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
-      dash: false, evasive: 0, ultimate: false, block: false
+      dash: false, dashBack: false, evasive: 0, ultimate: false, block: false
     }
   };
 }
@@ -114,6 +115,7 @@ function makeTrainingDummy(roomId) {
     dashCooldown: 0,
     dashHit: false,
     dashWasDown: false,
+    dashBack: false,
     dashDirection: { x: 0, z: 1 },
     ultimateMeter: 0,
     ultimateUntil: 0,
@@ -125,7 +127,7 @@ function makeTrainingDummy(roomId) {
     isDummy: true,
     input: {
       x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
-      dash: false, evasive: 0, ultimate: false, block: false
+      dash: false, dashBack: false, evasive: 0, ultimate: false, block: false
     }
   };
 }
@@ -185,6 +187,7 @@ function respawnPlayer(player, now) {
   player.dashCooldown = 0;
   player.dashHit = false;
   player.dashWasDown = false;
+  player.dashBack = false;
   player.ultimateMeter = 0;
   player.ultimateUntil = 0;
   player.ultimateType = null;
@@ -194,7 +197,7 @@ function respawnPlayer(player, now) {
   player.respawnAt = 0;
   player.input = {
     x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
-    dash: false, evasive: 0, ultimate: false, block: false
+    dash: false, dashBack: false, evasive: 0, ultimate: false, block: false
   };
 }
 
@@ -293,6 +296,7 @@ function startMatch(room) {
         player.dashTimer = 0.22;
         player.dashCooldown = 0.9;
         player.dashHit = false;
+        player.dashBack = Boolean(input.dashBack);
       }
       player.dashWasDown = Boolean(input.dash);
 
@@ -336,7 +340,11 @@ function startMatch(room) {
         player.x += player.evasiveDirection.x * 23 * dt;
         player.z += player.evasiveDirection.z * 23 * dt;
       } else if (player.dashTimer > 0) {
-        player.dashDirection = { x: Math.sin(player.angle), z: Math.cos(player.angle) };
+        const direction = player.dashBack ? -1 : 1;
+        player.dashDirection = {
+          x: Math.sin(player.angle) * direction,
+          z: Math.cos(player.angle) * direction
+        };
         player.x += player.dashDirection.x * 26 * dt;
         player.z += player.dashDirection.z * 26 * dt;
         if (!player.dashHit) {
@@ -623,6 +631,7 @@ io.on('connection', socket => {
       skill: Number.isInteger(input?.skill) ? input.skill : null,
       respawn: Boolean(input?.respawn),
       dash: Boolean(input?.dash),
+      dashBack: Boolean(input?.dashBack),
       evasive: clamp(Number(input?.evasive) || 0, -1, 1),
       ultimate: Boolean(input?.ultimate),
       block: Boolean(input?.block),
