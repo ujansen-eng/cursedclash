@@ -203,14 +203,16 @@ function updateLobbies() {
   io.emit('lobbies:update', publicRooms());
 }
 
+function roomMembers(room) {
+  return [...room.members.entries()].map(([socketId, player]) => ({
+    name: player.name,
+    fighter: player.fighter,
+    isOwner: socketId === room.ownerId
+  }));
+}
+
 function updateMembers(room) {
-  io.to(room.id).emit(
-    'room:members',
-    [...room.members.values()].map(player => ({
-      name: player.name,
-      fighter: player.fighter
-    }))
-  );
+  io.to(room.id).emit('room:members', roomMembers(room));
 }
 
 function leaveRoom(socket) {
@@ -266,7 +268,7 @@ function joinRoom(socket, room, player) {
     isPrivate: room.isPrivate,
     code: room.code,
     maxPlayers: room.maxPlayers,
-    members: [...room.members.values()]
+    members: roomMembers(room)
   });
 
   updateMembers(room);
@@ -295,7 +297,7 @@ function createRoom(socket, player, isPrivate) {
       isPrivate: true,
       code: room.code,
       maxPlayers: room.maxPlayers,
-      members: [...room.members.values()]
+      members: roomMembers(room)
     });
   }
 }
