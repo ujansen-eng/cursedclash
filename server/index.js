@@ -29,6 +29,11 @@ const fighterStats = {
   gambler: { hp: 1000, move: 6.8, basic: 40, color: 0x2abe72 }
 };
 
+const BLACK_FLASH_CHAIN_DAMAGE = [60, 85, 115, 200];
+const BLACK_FLASH_FRONT_DAMAGE = 130;
+const BLACK_FLASH_CHAIN_DELAY = 240;
+const BLACK_FLASH_CHAIN_WINDOW = 850;
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
@@ -61,6 +66,10 @@ function makeMatchPlayer(id, member, x, z, angle) {
     dead: false,
     angle,
     skillCooldown: [0, 0, 0, 0],
+    blackFlashChain: 0,
+    blackFlashUntil: 0,
+    blackFlashReadyAt: 0,
+    blackFlashQueued: false,
     stun: 0,
     blocking: false,
     evasiveCharges: 0,
@@ -97,8 +106,8 @@ function makeTrainingDummy(roomId) {
     z: 0,
     spawnX: 0,
     spawnZ: 0,
-    hp: 250,
-    maxHp: 250,
+    hp: 1000,
+    maxHp: 1000,
     move: 0,
     basic: 0,
     dead: false,
@@ -149,6 +158,7 @@ function serializeMatchPlayer(player) {
     ultimateUntil: player.ultimateUntil,
     jackpotUntil: player.jackpotUntil,
     angle: Number(player.angle.toFixed(3)),
+    blackFlashChain: player.blackFlashChain || 0,
     skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
   };
 }
@@ -179,6 +189,10 @@ function respawnPlayer(player, now) {
   player.z = player.spawnZ;
   player.angle = Math.atan2(-player.x, -player.z);
   player.skillCooldown = [0, 0, 0, 0];
+  player.blackFlashChain = 0;
+  player.blackFlashUntil = 0;
+  player.blackFlashReadyAt = 0;
+  player.blackFlashQueued = false;
   player.stun = 0;
   player.blocking = false;
   player.evasiveCharges = 0;
@@ -222,6 +236,91 @@ function damagePlayer(target, damage, now, attacker = null) {
   return dealt;
 }
 
+function isBehindTarget(attacker, target) {
+  const dx = attacker.x - target.x;
+  const dz = attacker.z - target.z;
+  const distance = Math.hypot(dx, dz);
+  if (!distance) return false;
+  const facingX = Math.sin(target.angle);
+  const facingZ = Math.cos(target.angle);
+  return (dx * facingX + dz * facingZ) / distance < -0.35;
+}
+
+function resolveBlackFlash(room, player, matchPlayers, now) {
+  let target = null;
+  let nearestDistance = 4.5;
+  for (const candidate of matchPlayers.values()) {
+    if (candidate.id === player.id || candidate.dead) continue;
+    const distance = Math.hypot(candidate.x - player.x, candidate.z - player.z);
+    if (distance < nearestDistance) {
+      target = candidate;
+      nearestDistance = distance;
+    }
+  }
+  if (!target) {
+    player.blackFlashChain = 0;
+    player.blackFlashUntil = 0;
+    player.blackFlashQueued = false;
+    player.skillCooldown[2] = 9;
+    return;
+  }
+
+  const backHit = isBehindTarget(player, target);
+  const chainHit = backHit ? player.blackFlashChain + 1 : 0;
+  const damage = backHit ? BLACK_FLASH_CHAIN_DAMAGE[chainHit - 1] : BLACK_FLASH_FRONT_DAMAGE;
+  const power = player.jackpotUntil > now ? 1.5 :
+    player.ultimateType === 'brawler' ? 1.3 : 1;
+  const dealt = damagePlayer(target, damage * power, now, player);
+  if (dealt <= 0) {
+    player.blackFlashChain = 0;
+    player.blackFlashUntil = 0;
+    player.blackFlashQueued = false;
+    player.skillCooldown[2] = 9;
+    return;
+  }
+
+  const blocked = target.input.block && target.stun <= 0;
+  if (!blocked && !target.dead) target.stun = Math.max(target.stun, 0.48);
+  if (!backHit && !target.dead) {
+    const dx = target.x - player.x;
+    const dz = target.z - player.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    target.x += dx / distance * 4.2;
+    target.z += dz / distance * 4.2;
+    const radius = Math.hypot(target.x, target.z);
+    if (radius > ARENA_RADIUS) {
+      target.x *= ARENA_RADIUS / radius;
+      target.z *= ARENA_RADIUS / radius;
+    }
+  }
+
+  emitCombatFx(room, {
+    type: 'blackflash',
+    id: player.id,
+    targetId: target.id,
+    fighter: player.fighter,
+    x: target.x,
+    z: target.z,
+    backHit,
+    chainHit,
+    damage: dealt,
+    blocked
+  });
+
+  player.blackFlashQueued = false;
+  if (backHit && chainHit < 4) {
+    player.blackFlashChain = chainHit;
+    player.blackFlashUntil = now + BLACK_FLASH_CHAIN_WINDOW;
+    player.blackFlashReadyAt = now + BLACK_FLASH_CHAIN_DELAY;
+    player.skillCooldown[2] = 0;
+  } else {
+    player.blackFlashChain = 0;
+    player.blackFlashUntil = 0;
+    player.blackFlashReadyAt = 0;
+    player.skillCooldown[2] = 9;
+  }
+}
+
 function startMatch(room) {
   if (!room || room.members.size === 0 || room.match?.started) return;
 
@@ -257,6 +356,12 @@ function startMatch(room) {
 
     for (const player of matchPlayers.values()) {
       player.skillCooldown = player.skillCooldown.map(value => Math.max(0, value - dt));
+      if (player.blackFlashChain > 0 && player.blackFlashUntil <= now) {
+        player.blackFlashChain = 0;
+        player.blackFlashReadyAt = 0;
+        player.blackFlashQueued = false;
+        player.skillCooldown[2] = 9;
+      }
       player.stun = Math.max(0, player.stun - dt);
       player.dashTimer = Math.max(0, player.dashTimer - dt);
       player.dashCooldown = Math.max(0, player.dashCooldown - dt);
@@ -441,7 +546,20 @@ function startMatch(room) {
       }
 
       const skillIndex = input.skill === null ? -1 : Number(input.skill);
+      const isBlackFlash = player.fighter === 'brawler' && skillIndex === 2;
+      if (isBlackFlash &&
+          (player.blackFlashChain > 0 || player.skillCooldown[2] <= 0)) {
+        player.blackFlashQueued = true;
+      }
+      if (player.fighter === 'brawler' && player.blackFlashQueued &&
+          player.stun <= 0 && !player.blocking && player.dashTimer <= 0 &&
+          (player.blackFlashChain > 0
+            ? player.blackFlashReadyAt <= now
+            : player.skillCooldown[2] <= 0)) {
+        resolveBlackFlash(room, player, matchPlayers, now);
+      }
       if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3 &&
+          !isBlackFlash &&
           player.stun <= 0 && !player.blocking) {
         if (player.skillCooldown[skillIndex] <= 0) {
           const cooldowns = [2.5, 5, 7, 14];
@@ -685,6 +803,10 @@ io.on('connection', socket => {
     const player = room?.match?.players?.get(socket.id);
     if (!player) return;
     const attack = Boolean(input?.attack) || player.input.attack;
+    if (player.fighter === 'brawler' && input?.skill === 2 &&
+        (player.blackFlashChain > 0 || player.skillCooldown[2] <= 0)) {
+      player.blackFlashQueued = true;
+    }
     player.input = {
       x: clamp(Number(input?.x) || 0, -1, 1),
       z: clamp(Number(input?.z) || 0, -1, 1),

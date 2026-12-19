@@ -23,6 +23,7 @@ Friends lists are a planned feature. Multiplayer matches synchronize movement, c
 
 - **Left mouse button**: basic attack in multiplayer; **J** also works in solo.
 - **1–4**: fighter skills.
+- **Brawler 3 — Black Flash**: strike from behind to chain up to four hits; the fourth deals 200 damage. A front hit is a stronger knockback finisher.
 - **F**: hold to block.
 - **Q**: forward dash attack; hold **S+Q** for a backward dash. While Shift Lock is active, move the mouse to steer during the dash.
 - **Q+A** or **Q+D** while stunned: consume an Evasive charge to escape.

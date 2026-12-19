@@ -4,6 +4,10 @@ const ARENA_RADIUS = 54;
 const MAP_SCALE = ARENA_RADIUS / 17;
 const MAX_GUARD = 100;
 const PARRY_WINDOW = 0.22;
+const BLACK_FLASH_CHAIN_DELAY = 0.24;
+const BLACK_FLASH_CHAIN_WINDOW = 0.85;
+const BLACK_FLASH_CHAIN_DAMAGE = [60, 85, 115, 200];
+const BLACK_FLASH_FRONT_DAMAGE = 130;
 
 const ROSTER = {
   'Void Mage': {
@@ -20,7 +24,7 @@ const ROSTER = {
     skills: [
       { name: 'Dash Punch', kind: 'dash', cd: 4, damage: 80, speed: 34, color: 0xff8a38 },
       { name: 'Ground Slam', kind: 'slam', cd: 8, damage: 120, radius: 5, color: 0xa56737, knock: 10, stun: 1 },
-      { name: 'Overdrive Hit', kind: 'crit', cd: 9, damage: 90, bonus: 45, color: 0xff384e },
+      { name: 'Black Flash', kind: 'blackflash', cd: 9, color: 0xff1838 },
       { name: 'Flurry', kind: 'flurry', cd: 14, damage: 260, hits: 6, color: 0xffdf46 }
     ]
   },
@@ -317,15 +321,20 @@ class SoloFight {
     shield.position.set(0, 1.45, 0);
     shield.visible = false;
     root.add(shield);
+    const blackFlashOutline = new THREE.BoxHelper(root, 0xff1538);
+    blackFlashOutline.visible = false;
+    this.scene.add(blackFlashOutline);
 
     return {
-      name, isPlayer, data, root, parts, arms, legs, shield, position: root.position,
+      name, isPlayer, data, root, parts, arms, legs, shield, blackFlashOutline, position: root.position,
       spawnPosition: position.clone(),
       maxHp: data.hp, hp: data.hp, guard: MAX_GUARD, cooldowns: [0, 0, 0, 0],
       velocity: new THREE.Vector3(), verticalVelocity: 0, grounded: true,
       stun: 0, dodgeTimer: 0, blocking: false, blockTimer: 0,
       wantBlock: false, barrierCooldown: 0, counterTimer: 0, buffTimer: 0, zoneTimer: 0,
       flashTimer: 0, basicCooldown: 0, combo: 0, comboTimer: 0, lastHitTime: -99,
+      blackFlashChain: 0, blackFlashChainTimer: 0, blackFlashNextIn: 0, blackFlashQueued: false,
+      blackFlashOutlineTimer: 0,
       clock: 0, spark: false, pity: 0, dashTimer: 0, dashDamage: 0, dashHit: false,
       flurryTimer: 0, flurryHits: 0, fusionTimer: 0, fusionSkill: null,
       dashAttackCooldown: 0, dashAttackTimer: 0, dashAttackHit: false,
@@ -601,6 +610,12 @@ class SoloFight {
     fighter.flurryHits = 0;
     fighter.fusionTimer = 0;
     fighter.fusionSkill = null;
+    fighter.blackFlashChain = 0;
+    fighter.blackFlashChainTimer = 0;
+    fighter.blackFlashNextIn = 0;
+    fighter.blackFlashQueued = false;
+    fighter.blackFlashOutlineTimer = 0;
+    fighter.blackFlashOutline.visible = false;
     fighter.cooldowns = [0, 0, 0, 0];
     fighter.respawnAt = 0;
     fighter.shield.visible = false;
@@ -728,10 +743,88 @@ class SoloFight {
     this.burst(fighter.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 6, fighter.data.color, 0.7);
   }
 
+  isBehindTarget(attacker, target) {
+    const dx = attacker.position.x - target.position.x;
+    const dz = attacker.position.z - target.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (!distance) return false;
+    const facingX = Math.sin(target.root.rotation.y);
+    const facingZ = Math.cos(target.root.rotation.y);
+    return (dx * facingX + dz * facingZ) / distance < -0.35;
+  }
+
+  castBlackFlash(fighter, skill) {
+    if (fighter.dead || fighter.stun > 0 || fighter.blocking) return;
+    if (fighter.blackFlashChain > 0 && fighter.blackFlashChainTimer <= 0) {
+      fighter.blackFlashChain = 0;
+      fighter.blackFlashQueued = false;
+      fighter.cooldowns[2] = skill.cd;
+    }
+    if (fighter.blackFlashChain > 0 && fighter.blackFlashNextIn > 0) {
+      fighter.blackFlashQueued = true;
+      return;
+    }
+    if (fighter.blackFlashChain === 0 && fighter.cooldowns[2] > 0) return;
+
+    const target = fighter.opponent;
+    const direction = this.directionTo(fighter);
+    fighter.velocity.add(direction.clone().multiplyScalar(7));
+    if (target.dead || !this.inReach(fighter, 4.5, 2.2)) {
+      fighter.blackFlashChain = 0;
+      fighter.blackFlashChainTimer = 0;
+      fighter.blackFlashQueued = false;
+      fighter.cooldowns[2] = skill.cd;
+      return;
+    }
+
+    const backHit = this.isBehindTarget(fighter, target);
+    const chainHit = backHit ? fighter.blackFlashChain + 1 : 0;
+    const damage = backHit ? BLACK_FLASH_CHAIN_DAMAGE[chainHit - 1] : BLACK_FLASH_FRONT_DAMAGE;
+    const knockback = backHit ? new THREE.Vector3() : direction.clone().multiplyScalar(18);
+    const hpBefore = target.hp;
+    this.hurt(target, this.damageAmount(fighter, damage), knockback, 0.45, fighter);
+    if (target.hp >= hpBefore) {
+      fighter.blackFlashChain = 0;
+      fighter.blackFlashChainTimer = 0;
+      fighter.blackFlashQueued = false;
+      fighter.cooldowns[2] = skill.cd;
+      return;
+    }
+
+    target.blackFlashOutlineTimer = 0.2;
+    target.blackFlashOutline.update();
+    target.blackFlashOutline.visible = true;
+    const impact = target.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+    this.burst(impact, chainHit === 4 ? 3.2 : 2.1, 0x09070b, 0.16);
+    this.burst(impact, chainHit === 4 ? 3.5 : 2.4, 0xff1738, 0.2);
+    if (fighter.isPlayer) {
+      const label = backHit ? `BLACK FLASH ${chainHit}/4` : 'BLACK FLASH · FINISHER';
+      this.say(`${label} · ${Math.round(hpBefore - target.hp)}`);
+    }
+
+    fighter.blackFlashQueued = false;
+    if (backHit && chainHit < 4) {
+      fighter.blackFlashChain = chainHit;
+      fighter.blackFlashChainTimer = BLACK_FLASH_CHAIN_WINDOW;
+      fighter.blackFlashNextIn = BLACK_FLASH_CHAIN_DELAY;
+      fighter.cooldowns[2] = 0;
+    } else {
+      fighter.blackFlashChain = 0;
+      fighter.blackFlashChainTimer = 0;
+      fighter.blackFlashNextIn = 0;
+      fighter.cooldowns[2] = skill.cd;
+    }
+  }
+
   cast(fighter, index) {
-    if (fighter.dead || fighter.stun > 0 || fighter.blocking || fighter.cooldowns[index] > 0) return;
+    if (fighter.dead || fighter.stun > 0 || fighter.blocking) return;
     const skill = fighter.data.skills[index];
     if (!skill) return;
+    if (skill.kind === 'blackflash') {
+      this.castBlackFlash(fighter, skill);
+      return;
+    }
+    if (fighter.cooldowns[index] > 0) return;
     fighter.cooldowns[index] = skill.cd *
       (fighter.ultimateType === 'void-mage' && fighter.ultimateTimer > 0 ? 0.65 : 1);
     if (fighter.isPlayer) this.say(skill.name);
@@ -877,6 +970,21 @@ class SoloFight {
     ]) {
       fighter[key] = Math.max(0, fighter[key] - dt);
     }
+    fighter.blackFlashOutlineTimer = Math.max(0, fighter.blackFlashOutlineTimer - dt);
+    fighter.blackFlashOutline.update();
+    fighter.blackFlashOutline.visible = fighter.blackFlashOutlineTimer > 0;
+    if (fighter.blackFlashChain > 0) {
+      fighter.blackFlashChainTimer = Math.max(0, fighter.blackFlashChainTimer - dt);
+      fighter.blackFlashNextIn = Math.max(0, fighter.blackFlashNextIn - dt);
+      if (fighter.blackFlashChainTimer <= 0) {
+        fighter.blackFlashChain = 0;
+        fighter.blackFlashQueued = false;
+        fighter.cooldowns[2] = fighter.data.skills[2].cd;
+      } else if (fighter.blackFlashQueued && fighter.blackFlashNextIn <= 0) {
+        fighter.blackFlashQueued = false;
+        this.castBlackFlash(fighter, fighter.data.skills[2]);
+      }
+    }
     if (fighter.ultimateTimer <= 0) fighter.ultimateType = null;
     fighter.clock += dt;
     if (fighter.flurryHits > 0) {
@@ -907,9 +1015,17 @@ class SoloFight {
 
     if (!fighter.dead) {
       const facing = this.directionTo(fighter);
-      fighter.root.rotation.y = fighter.isPlayer && this.shiftLock
-        ? this.cameraYaw + Math.PI
-        : Math.atan2(facing.x, facing.z);
+      if (fighter.isPlayer && this.shiftLock) {
+        fighter.root.rotation.y = this.cameraYaw + Math.PI;
+      } else {
+        const targetAngle = Math.atan2(facing.x, facing.z);
+        const angleDelta = Math.atan2(
+          Math.sin(targetAngle - fighter.root.rotation.y),
+          Math.cos(targetAngle - fighter.root.rotation.y)
+        );
+        const turnSpeed = fighter.isPlayer ? Math.PI : fighter.stun > 0 ? 0 : 3;
+        fighter.root.rotation.y += clamp(angleDelta, -turnSpeed * dt, turnSpeed * dt);
+      }
       if (fighter.isPlayer) this.handleQInput(fighter);
       if (fighter.evasiveTimer > 0) {
         fighter.position.add(fighter.evasiveDirection.clone().multiplyScalar(24 * dt));
@@ -1032,8 +1148,11 @@ class SoloFight {
     $('#player-hp-text', this.screen).textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`;
     this.player.cooldownElements.forEach((button, index) => {
       const cooldown = this.player.cooldowns[index];
-      $('small', button).textContent = cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
-      button.disabled = cooldown > 0 || this.player.dead;
+      const isBlackFlash = this.player.data.skills[index].kind === 'blackflash';
+      const chainCount = isBlackFlash ? this.player.blackFlashChain : 0;
+      $('small', button).textContent = chainCount > 0 ? `CHAIN ${chainCount}/4` :
+        cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
+      button.disabled = (cooldown > 0 && chainCount === 0) || this.player.dead;
       button.classList.toggle('cooling', cooldown > 0);
     });
     $('#solo-evasive-charge', this.screen).textContent = this.player.evasiveCharges ? 'READY' : 'EMPTY';
@@ -1110,6 +1229,11 @@ class SoloFight {
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    for (const fighter of [this.player, this.enemy]) {
+      this.scene.remove(fighter.blackFlashOutline);
+      fighter.blackFlashOutline.geometry.dispose();
+      fighter.blackFlashOutline.material.dispose();
+    }
     this.resizeObserver.disconnect();
     this.renderer.dispose();
     this.onExit();
@@ -1360,6 +1484,10 @@ class MultiplayerFight {
       guard.visible = false;
       root.add(guard);
       fighter.guard = guard;
+      fighter.blackFlashOutline = new THREE.BoxHelper(root, 0xff1538);
+      fighter.blackFlashOutline.visible = false;
+      fighter.blackFlashUntil = 0;
+      this.scene.add(fighter.blackFlashOutline);
       this.players.set(player.id, fighter);
     }
     fighter.state = player;
@@ -1368,7 +1496,8 @@ class MultiplayerFight {
 
   showCombatFx(effect) {
     if (!effect || typeof effect.type !== 'string') return;
-    const color = effect.blocked ? 0x75eaff :
+    const color = effect.type === 'blackflash' ? 0xff1738 :
+      effect.blocked ? 0x75eaff :
       MULTIPLAYER_COLORS[effect.fighter] || 0xffdf75;
     const group = new THREE.Group();
     const addRing = (x, z, radius, ringColor = color, y = 0.08) => {
@@ -1390,6 +1519,18 @@ class MultiplayerFight {
       addRing(effect.x, effect.z, 0.85);
       const attacker = this.players.get(effect.id);
       if (attacker) attacker.attackUntil = performance.now() + 220;
+    } else if (effect.type === 'blackflash') {
+      const radius = effect.chainHit === 4 ? 3.2 : 2.2;
+      addRing(effect.x, effect.z, radius, 0x09070b);
+      addRing(effect.x, effect.z, radius + 0.3, 0xff1738, 0.14);
+      const target = this.players.get(effect.targetId);
+      if (target) target.blackFlashUntil = performance.now() + 220;
+      if (effect.id === this.selfId) {
+        const label = effect.backHit ? `BLACK FLASH ${effect.chainHit}/4` : 'BLACK FLASH · FINISHER';
+        $('#fight-message', this.screen).textContent = `${label} · ${Math.round(effect.damage)}`;
+        $('#fight-message', this.screen).classList.remove('fade');
+        this.combatMessageUntil = performance.now() + 700;
+      }
     } else if (effect.type === 'skill') {
       const radius = effect.skill === 3 ? 5 : 3.2;
       addRing(effect.x, effect.z, radius);
@@ -1419,6 +1560,9 @@ class MultiplayerFight {
     for (const [id, fighter] of this.players) {
       if (!ids.has(id)) {
         this.scene.remove(fighter.root);
+        this.scene.remove(fighter.blackFlashOutline);
+        fighter.blackFlashOutline.geometry.dispose();
+        fighter.blackFlashOutline.material.dispose();
         this.players.delete(id);
       }
     }
@@ -1440,8 +1584,11 @@ class MultiplayerFight {
       $('#network-ultimate-meter', this.screen).style.width = `${clamp(self.ultimateMeter || 0, 0, 100)}%`;
       this.skillCooldownElements.forEach((button, index) => {
         const cooldown = Math.max(0, self.skillCooldown?.[index] || 0);
-        $('small', button).textContent = cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
-        button.disabled = cooldown > 0 || self.dead;
+        const isBlackFlash = self.fighter === 'brawler' && index === 2;
+        const chainCount = isBlackFlash ? self.blackFlashChain || 0 : 0;
+        $('small', button).textContent = chainCount > 0 ? `CHAIN ${chainCount}/4` :
+          cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
+        button.disabled = (cooldown > 0 && chainCount === 0) || self.dead;
         button.classList.toggle('cooling', cooldown > 0);
       });
       if (self.ultimateType && self.ultimateType !== this.lastUltimateType) {
@@ -1463,7 +1610,7 @@ class MultiplayerFight {
     if (this.isDead) {
       message.textContent = 'DOWNED · PRESS R TO RESPAWN';
       message.classList.remove('fade');
-    } else if (!self?.ultimateType) {
+    } else if (!self?.ultimateType && performance.now() >= (this.combatMessageUntil || 0)) {
       message.textContent = '';
       message.classList.add('fade');
     }
@@ -1616,6 +1763,8 @@ class MultiplayerFight {
       );
       fighter.root.rotation.y += angleDelta * positionBlend;
       fighter.guard.visible = Boolean(state.blocking && !state.dead);
+      fighter.blackFlashOutline.visible = fighter.blackFlashUntil > frameTime;
+      if (fighter.blackFlashOutline.visible) fighter.blackFlashOutline.update();
       const attacking = fighter.attackUntil > frameTime;
       fighter.arms[0].rotation.x = state.blocking ? -0.95 : attacking ? -1.15 : 0;
       fighter.arms[1].rotation.x = state.blocking ? -0.95 : 0;
@@ -1718,6 +1867,11 @@ class MultiplayerFight {
       });
     }
     this.effects.length = 0;
+    for (const fighter of this.players.values()) {
+      this.scene.remove(fighter.blackFlashOutline);
+      fighter.blackFlashOutline.geometry.dispose();
+      fighter.blackFlashOutline.material.dispose();
+    }
     this.resizeObserver.disconnect();
     this.renderer.dispose();
     this.onExit();
