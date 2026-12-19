@@ -9,8 +9,11 @@ A browser arena prototype for the Hexbound project, built with Three.js, Vite, S
 - Google sign-in and sign-out.
 - Signed-in profiles save a display name and selected fighter in Firestore. The saved fighter is restored on the next visit, and Firebase keeps the sign-in session in the browser.
 - Public and private lobby controls backed by the Socket.IO server.
+- Solo combat against a CPU opponent with the three selectable fighters.
+- Public and private lobbies can hold up to 10 players.
+- An original neon-lit urban district map for the solo arena.
 
-Friends lists and multiplayer combat are planned features. Guests can play without signing in, but guest selections are kept only in that browser.
+Friends lists and networked combat are planned features. The 10-player lobby capacity does not yet mean 10-player combat; matches currently remain solo vs CPU. Guests can play without signing in, but guest selections are kept only in that browser.
 
 ## Run locally
 
