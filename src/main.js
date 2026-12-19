@@ -319,7 +319,7 @@ socket.on('lobbies:update', rooms => {
 
 socket.on('room:joined', room => {
   toast(`Joined ${room.name} as ${fighterDisplayName(selectedFighter)}`);
-  if (room.isPrivate) showRoom(room.code, room.members, room.maxPlayers);
+  showRoom(room);
 });
 
 socket.on('room:error', message => toast(message));
@@ -332,6 +332,10 @@ function updateRoomMembers(members) {
     members
       .map(member => `${member.name} — ${fighterDisplayName(member.fighter)}`)
       .join(' · ');
+  const isOwner = members.some(member => member.isOwner);
+  const startButton = $('#start-match');
+  startButton.disabled = !isOwner;
+  startButton.textContent = isOwner ? 'START MATCH' : 'WAITING FOR HOST';
 }
 
 socket.on('match:started', payload => {
@@ -400,10 +404,17 @@ function joinRoom(id) {
   });
 }
 
-function showRoom(code, members = [], maxPlayers = 10) {
-  roomCapacity = maxPlayers || 10;
-  $('#created-code').textContent = code;
-  updateRoomMembers(members);
+function showRoom(room) {
+  roomCapacity = room.maxPlayers || 10;
+  const isPrivate = room.isPrivate;
+  $('#room-type').textContent = isPrivate ? 'PRIVATE ARENA' : 'PUBLIC LOBBY';
+  $('#room-title').textContent = isPrivate ? 'Invite your friends.' : 'You joined the lobby.';
+  $('#room-description').textContent = isPrivate
+    ? 'Share this code so they can join your private lobby.'
+    : 'Wait for players to join, then the host can start the match.';
+  $('#room-invite').classList.toggle('hidden', !isPrivate);
+  $('#created-code').textContent = room.code || '';
+  updateRoomMembers(room.members || []);
   $('#room-modal').classList.remove('hidden');
 }
 
