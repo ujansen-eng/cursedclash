@@ -60,7 +60,6 @@ function makeMatchPlayer(id, member, x, z, angle) {
     basic: stats.basic,
     dead: false,
     angle,
-    attackCooldown: 0,
     skillCooldown: [0, 0, 0, 0],
     stun: 0,
     blocking: false,
@@ -104,7 +103,6 @@ function makeTrainingDummy(roomId) {
     basic: 0,
     dead: false,
     angle: 0,
-    attackCooldown: 0,
     skillCooldown: [0, 0, 0, 0],
     stun: 0,
     blocking: false,
@@ -151,7 +149,6 @@ function serializeMatchPlayer(player) {
     ultimateUntil: player.ultimateUntil,
     jackpotUntil: player.jackpotUntil,
     angle: Number(player.angle.toFixed(3)),
-    attackCooldown: Number(player.attackCooldown.toFixed(2)),
     skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
   };
 }
@@ -171,13 +168,16 @@ function emitMatchState(room) {
   });
 }
 
+function emitCombatFx(room, effect) {
+  if (room.match?.started) io.to(room.id).emit('match:fx', effect);
+}
+
 function respawnPlayer(player, now) {
   player.dead = false;
   player.hp = player.maxHp;
   player.x = player.spawnX;
   player.z = player.spawnZ;
   player.angle = Math.atan2(-player.x, -player.z);
-  player.attackCooldown = 0;
   player.skillCooldown = [0, 0, 0, 0];
   player.stun = 0;
   player.blocking = false;
@@ -256,7 +256,6 @@ function startMatch(room) {
     last = now;
 
     for (const player of matchPlayers.values()) {
-      player.attackCooldown = Math.max(0, player.attackCooldown - dt);
       player.skillCooldown = player.skillCooldown.map(value => Math.max(0, value - dt));
       player.stun = Math.max(0, player.stun - dt);
       player.dashTimer = Math.max(0, player.dashTimer - dt);
@@ -297,6 +296,15 @@ function startMatch(room) {
         player.dashCooldown = 0.9;
         player.dashHit = false;
         player.dashBack = Boolean(input.dashBack);
+        emitCombatFx(room, {
+          type: 'dash',
+          id: player.id,
+          x: player.x,
+          z: player.z,
+          angle: player.angle,
+          dashBack: player.dashBack,
+          fighter: player.fighter
+        });
       }
       player.dashWasDown = Boolean(input.dash);
 
@@ -319,6 +327,14 @@ function startMatch(room) {
           player.ultimateType = 'gambler';
           if (Math.random() < 0.3) player.jackpotUntil = now + 60000;
         }
+        emitCombatFx(room, {
+          type: 'ultimate',
+          id: player.id,
+          fighter: player.fighter,
+          x: player.x,
+          z: player.z,
+          angle: player.angle
+        });
       }
 
       player.blocking = Boolean(input.block && player.stun <= 0 &&
@@ -330,8 +346,17 @@ function startMatch(room) {
           if (target.id === player.id || target.dead) continue;
           if (Math.hypot(target.x - player.x, target.z - player.z) <= 16) {
             const slashDamage = target.stun > 0 ? 10 : 4;
-            damagePlayer(target, target.input.block && target.stun <= 0 ? slashDamage * 0.08 : slashDamage,
-              now, player);
+            const blocked = target.input.block && target.stun <= 0;
+            if (damagePlayer(target, blocked ? slashDamage * 0.08 : slashDamage, now, player) > 0) {
+              emitCombatFx(room, {
+                type: 'domain-slash',
+                id: player.id,
+                targetId: target.id,
+                x: target.x,
+                z: target.z,
+                blocked
+              });
+            }
           }
         }
       }
@@ -352,9 +377,20 @@ function startMatch(room) {
             if (target.id === player.id || target.dead) continue;
             if (Math.hypot(target.x - player.x, target.z - player.z) <= 2.8) {
               player.dashHit = true;
+              const blocked = target.input.block && target.stun <= 0;
               if (damagePlayer(target, player.basic * 0.55 *
-                (player.jackpotUntil > now ? 1.5 : 1), now, player) > 0 &&
-                !target.input.block) target.stun = Math.max(target.stun, 0.55);
+                (player.jackpotUntil > now ? 1.5 : 1), now, player) > 0 && !blocked) {
+                target.stun = Math.max(target.stun, 0.55);
+              }
+              emitCombatFx(room, {
+                type: 'dash-hit',
+                id: player.id,
+                targetId: target.id,
+                x: target.x,
+                z: target.z,
+                blocked,
+                fighter: player.fighter
+              });
               break;
             }
           }
@@ -377,20 +413,31 @@ function startMatch(room) {
         player.z *= ARENA_RADIUS / radius;
       }
 
-      if (input.attack && player.attackCooldown <= 0 && player.stun <= 0 &&
+      if (input.attack && player.stun <= 0 &&
           !player.blocking && player.dashTimer <= 0 && !usedEvasive) {
-        player.attackCooldown = 0.42;
+        const hits = [];
         for (const target of matchPlayers.values()) {
           if (target.id === player.id || target.dead) continue;
           if (Math.hypot(target.x - player.x, target.z - player.z) <= 2.8) {
+            const blocked = target.input.block && target.stun <= 0;
             const power = player.jackpotUntil > now ? 1.5 :
               player.ultimateType === 'void-mage' ? 1.5 :
                 player.ultimateType === 'brawler' ? 1.3 : 1;
-            if (damagePlayer(target, player.basic * power, now, player) > 0 && !target.input.block) {
-              target.stun = Math.max(target.stun, 0.25);
+            if (damagePlayer(target, player.basic * power, now, player) > 0) {
+              if (!blocked) target.stun = Math.max(target.stun, 0.25);
+              hits.push({ x: target.x, z: target.z, blocked });
             }
           }
         }
+        emitCombatFx(room, {
+          type: 'm1',
+          id: player.id,
+          fighter: player.fighter,
+          x: player.x,
+          z: player.z,
+          angle: player.angle,
+          hits
+        });
       }
 
       const skillIndex = input.skill === null ? -1 : Number(input.skill);
@@ -402,14 +449,27 @@ function startMatch(room) {
           player.skillCooldown[skillIndex] = cooldowns[skillIndex] * cooldownMultiplier;
           const damage = [55, 90, 75, 160][skillIndex] *
             (player.jackpotUntil > now ? 1.5 : player.ultimateType === 'void-mage' ? 1.5 : 1);
+          const hits = [];
           for (const target of matchPlayers.values()) {
             if (target.id === player.id || target.dead) continue;
             if (Math.hypot(target.x - player.x, target.z - player.z) <= (skillIndex === 3 ? 6 : 4.5)) {
-              if (damagePlayer(target, damage, now, player) > 0 && !target.input.block) {
-                target.stun = Math.max(target.stun, 0.4);
+              const blocked = target.input.block && target.stun <= 0;
+              if (damagePlayer(target, damage, now, player) > 0) {
+                if (!blocked) target.stun = Math.max(target.stun, 0.4);
+                hits.push({ x: target.x, z: target.z, blocked });
               }
             }
           }
+          emitCombatFx(room, {
+            type: 'skill',
+            id: player.id,
+            fighter: player.fighter,
+            skill: skillIndex,
+            x: player.x,
+            z: player.z,
+            angle: player.angle,
+            hits
+          });
         }
       }
       input.attack = false;
@@ -624,10 +684,11 @@ io.on('connection', socket => {
     const room = rooms.get(roomId);
     const player = room?.match?.players?.get(socket.id);
     if (!player) return;
+    const attack = Boolean(input?.attack) || player.input.attack;
     player.input = {
       x: clamp(Number(input?.x) || 0, -1, 1),
       z: clamp(Number(input?.z) || 0, -1, 1),
-      attack: Boolean(input?.attack),
+      attack,
       skill: Number.isInteger(input?.skill) ? input.skill : null,
       respawn: Boolean(input?.respawn),
       dash: Boolean(input?.dash),

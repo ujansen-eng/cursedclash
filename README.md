@@ -21,7 +21,7 @@ Friends lists are a planned feature. Multiplayer matches synchronize movement, c
 
 ## Combat controls
 
-- **J** or left mouse button: basic attack.
+- **Left mouse button**: basic attack in multiplayer; **J** also works in solo.
 - **1–4**: fighter skills.
 - **F**: hold to block.
 - **Q**: forward dash attack; hold **S+Q** for a backward dash. While Shift Lock is active, move the mouse to steer during the dash.
