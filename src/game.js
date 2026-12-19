@@ -1148,6 +1148,7 @@ class MultiplayerFight {
     this.ended = false;
     this.lastAttack = false;
     this.lastInput = 0;
+    this.effects = [];
     this.setUpScreen();
     this.setUpScene();
     this.bindInput();
@@ -1158,6 +1159,8 @@ class MultiplayerFight {
     this.resizeObserver.observe(this.screen);
     this.resize();
     this.updateState({ players: payload.players });
+    this.onFx = effect => this.showCombatFx(effect);
+    this.socket.on('match:fx', this.onFx);
     this.loop = this.loop.bind(this);
     this.animationFrame = requestAnimationFrame(this.loop);
   }
@@ -1186,7 +1189,6 @@ class MultiplayerFight {
       <div class="fight-message" id="fight-message">FIGHT!</div>
       <div class="game-bottom">
         <div class="game-abilities network-abilities">
-          <button class="ability-button" id="network-basic" type="button"><span class="ability-key">J</span><b>Basic Attack</b><small>READY</small></button>
           <button class="game-respawn hidden" id="network-respawn" type="button">RESPAWN</button>
         </div>
       </div>`;
@@ -1339,12 +1341,77 @@ class MultiplayerFight {
         arms,
         legs,
         materials: [bodyMaterial, head.material, pantsMaterial],
+        targetPosition: new THREE.Vector3(player.x, 0, player.z),
+        guard: null,
         state: player,
         ragdolled: false
       };
+      const guard = new THREE.Mesh(
+        new THREE.TorusGeometry(0.72, 0.09, 8, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0x6ae6ff,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false
+        })
+      );
+      guard.position.set(0, 1.45, 0.58);
+      guard.scale.set(1, 1.15, 0.6);
+      guard.visible = false;
+      root.add(guard);
+      fighter.guard = guard;
       this.players.set(player.id, fighter);
     }
     fighter.state = player;
+    fighter.targetPosition.set(player.x, 0, player.z);
+  }
+
+  showCombatFx(effect) {
+    if (!effect || typeof effect.type !== 'string') return;
+    const color = effect.blocked ? 0x75eaff :
+      MULTIPLAYER_COLORS[effect.fighter] || 0xffdf75;
+    const group = new THREE.Group();
+    const addRing = (x, z, radius, ringColor = color, y = 0.08) => {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, Math.max(0.06, radius * 0.055), 6, 32),
+        new THREE.MeshBasicMaterial({
+          color: ringColor,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(x, y, z);
+      group.add(ring);
+    };
+
+    if (effect.type === 'm1') {
+      addRing(effect.x, effect.z, 0.85);
+      const attacker = this.players.get(effect.id);
+      if (attacker) attacker.attackUntil = performance.now() + 220;
+    } else if (effect.type === 'skill') {
+      const radius = effect.skill === 3 ? 5 : 3.2;
+      addRing(effect.x, effect.z, radius);
+    } else if (effect.type === 'dash' || effect.type === 'dash-hit') {
+      addRing(effect.x, effect.z, effect.type === 'dash' ? 1.25 : 1.7);
+    } else if (effect.type === 'ultimate') {
+      addRing(effect.x, effect.z, 8);
+      addRing(effect.x, effect.z, 12, 0xffffff, 0.12);
+    } else if (effect.type === 'domain-slash') {
+      addRing(effect.x, effect.z, 1.4, effect.blocked ? 0x75eaff : 0xff5d74);
+    } else {
+      return;
+    }
+
+    const addImpact = hit => addRing(hit.x, hit.z, hit.blocked ? 1.15 : 0.75,
+      hit.blocked ? 0x75eaff : 0xfff0a3, 0.16);
+    if (Array.isArray(effect.hits)) effect.hits.forEach(addImpact);
+    if (effect.type === 'dash-hit' || effect.type === 'domain-slash') {
+      addRing(effect.x, effect.z, 1.9, effect.blocked ? 0x75eaff : 0xfff0a3, 0.16);
+    }
+    this.scene.add(group);
+    this.effects.push({ group, createdAt: performance.now(), duration: effect.type === 'ultimate' ? 850 : 360 });
   }
 
   updateState(state) {
@@ -1362,7 +1429,6 @@ class MultiplayerFight {
       const health = Math.max(0, self.hp) / self.maxHp;
       $('#game-player-name', this.screen).textContent = `${self.name} · YOU`;
       $('#game-player-hp', this.screen).textContent = `${Math.max(0, self.hp)} / ${self.maxHp}`;
-      $('#network-basic', this.screen).disabled = self.dead;
       $('#game-player-health-fill', this.screen).style.width = `${health * 100}%`;
       $('#game-player-health-fill', this.screen).style.backgroundColor =
         health > 0.6 ? '#46df7a' : health > 0.3 ? '#f2c84b' : '#f35465';
@@ -1423,7 +1489,6 @@ class MultiplayerFight {
       }
       this.keys.add(key);
       if (event.repeat) return;
-      if (key === 'j') this.lastAttack = true;
       if (/^[1-4]$/.test(key)) this.networkSkill = Number(key) - 1;
     };
     this.onKeyUp = event => this.keys.delete(event.key.toLowerCase());
@@ -1449,7 +1514,6 @@ class MultiplayerFight {
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
-    $('#network-basic', this.screen).addEventListener('click', () => { this.lastAttack = true; });
     $('#shift-lock-toggle', this.screen).addEventListener('click', () => this.toggleShiftLock());
   }
 
@@ -1507,6 +1571,10 @@ class MultiplayerFight {
     if (this.ended) return;
     this.animationFrame = requestAnimationFrame(this.loop);
 
+    const frameTime = performance.now();
+    const frameDelta = Math.min(0.05, (frameTime - (this.lastFrameTime || frameTime)) / 1000);
+    this.lastFrameTime = frameTime;
+    const positionBlend = 1 - Math.exp(-frameDelta * 20);
     const inputX = Number(this.keys.has('d')) - Number(this.keys.has('a'));
     const inputZ = Number(this.keys.has('s')) - Number(this.keys.has('w'));
     const cosine = Math.cos(this.cameraYaw);
@@ -1537,8 +1605,22 @@ class MultiplayerFight {
 
     for (const fighter of this.players.values()) {
       const state = fighter.state;
-      fighter.root.position.set(state.x, 0, state.z);
-      fighter.root.rotation.y = state.angle || 0;
+      if (fighter.root.position.distanceToSquared(fighter.targetPosition) > 64) {
+        fighter.root.position.copy(fighter.targetPosition);
+      } else {
+        fighter.root.position.lerp(fighter.targetPosition, positionBlend);
+      }
+      const angleDelta = Math.atan2(
+        Math.sin((state.angle || 0) - fighter.root.rotation.y),
+        Math.cos((state.angle || 0) - fighter.root.rotation.y)
+      );
+      fighter.root.rotation.y += angleDelta * positionBlend;
+      fighter.guard.visible = Boolean(state.blocking && !state.dead);
+      const attacking = fighter.attackUntil > frameTime;
+      fighter.arms[0].rotation.x = state.blocking ? -0.95 : attacking ? -1.15 : 0;
+      fighter.arms[1].rotation.x = state.blocking ? -0.95 : 0;
+      fighter.arms[0].rotation.z = state.blocking ? 0.45 : 0;
+      fighter.arms[1].rotation.z = state.blocking ? -0.45 : 0;
       if (state.dead) {
         if (!fighter.ragdolled) {
           fighter.body.position.set(0, 0.58, 0);
@@ -1580,6 +1662,24 @@ class MultiplayerFight {
       }
     }
 
+    for (let index = this.effects.length - 1; index >= 0; index -= 1) {
+      const effect = this.effects[index];
+      const progress = (frameTime - effect.createdAt) / effect.duration;
+      if (progress >= 1) {
+        this.scene.remove(effect.group);
+        effect.group.traverse(object => {
+          if (object.geometry) object.geometry.dispose();
+          if (object.material) object.material.dispose();
+        });
+        this.effects.splice(index, 1);
+        continue;
+      }
+      effect.group.scale.setScalar(1 + progress * 0.8);
+      effect.group.traverse(object => {
+        if (object.material) object.material.opacity = 0.92 * (1 - progress);
+      });
+    }
+
     const self = this.players.get(this.selfId);
     const focus = self?.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)) || new THREE.Vector3(0, 1.2, 0);
     const cameraYaw = this.shiftLock ? this.cameraYaw : (self?.state.angle || 0) + Math.PI;
@@ -1609,6 +1709,15 @@ class MultiplayerFight {
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.socket.off('match:state', this.onState);
+    this.socket.off('match:fx', this.onFx);
+    for (const effect of this.effects) {
+      this.scene.remove(effect.group);
+      effect.group.traverse(object => {
+        if (object.geometry) object.geometry.dispose();
+        if (object.material) object.material.dispose();
+      });
+    }
+    this.effects.length = 0;
     this.resizeObserver.disconnect();
     this.renderer.dispose();
     this.onExit();
