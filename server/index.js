@@ -46,13 +46,14 @@ function startMatch(socket, room) {
     socket.emit('room:error', 'Only the room owner can start.');
     return;
   }
-  if (room.members.size < 2) {
-    socket.emit('room:error', 'Waiting for another player.');
+  if (room.members.size === 0) {
+    socket.emit('room:error', 'Join the lobby before starting.');
     return;
   }
   if (room.match?.started) return;
 
   const entries = [...room.members.entries()];
+  const soloTraining = entries.length === 1;
   const matchPlayers = new Map();
   entries.forEach(([socketId, member], index) => {
     const fighterId = cleanFighter(member.fighter);
@@ -64,27 +65,52 @@ function startMatch(socket, room) {
       uid: member.uid,
       name: member.name,
       fighter: fighterId,
-      x: Math.cos(angle) * radius,
-      z: Math.sin(angle) * radius,
+      x: soloTraining ? 0 : Math.cos(angle) * radius,
+      z: soloTraining ? 4 : Math.sin(angle) * radius,
       hp: stats.hp,
       maxHp: stats.hp,
       move: stats.move,
       basic: stats.basic,
       dead: false,
-      angle,
+      angle: soloTraining ? Math.PI : angle,
       attackCooldown: 0,
       skillCooldown: [0, 0, 0, 0],
+      isDummy: false,
       input: { x: 0, z: 0, attack: false, skill: null }
     });
   });
 
+  if (soloTraining) {
+    const id = `training-dummy:${room.id}`;
+    matchPlayers.set(id, {
+      id,
+      uid: null,
+      name: 'Training Dummy',
+      fighter: 'training-dummy',
+      x: 0,
+      z: -4,
+      hp: 250,
+      maxHp: 250,
+      move: 0,
+      basic: 0,
+      dead: false,
+      angle: 0,
+      attackCooldown: 0,
+      skillCooldown: [0, 0, 0, 0],
+      isDummy: true,
+      input: { x: 0, z: 0, attack: false, skill: null }
+    });
+  }
+
   room.match = { started: true, players: matchPlayers };
+  updateLobbies();
   io.to(room.id).emit('match:started', {
     roomId: room.id,
     players: [...matchPlayers.values()].map(player => ({
       id: player.id,
       name: player.name,
       fighter: player.fighter,
+      isDummy: player.isDummy,
       x: player.x,
       z: player.z,
       hp: player.hp,
@@ -133,7 +159,7 @@ function startMatch(socket, room) {
         }
       }
 
-      const skillIndex = Number(input.skill);
+      const skillIndex = input.skill === null ? -1 : Number(input.skill);
       if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3) {
         if (player.skillCooldown[skillIndex] <= 0) {
           const cooldowns = [2.5, 5, 7, 14];
@@ -157,6 +183,7 @@ function startMatch(socket, room) {
         id: player.id,
         name: player.name,
         fighter: player.fighter,
+        isDummy: player.isDummy,
         x: Number(player.x.toFixed(3)),
         z: Number(player.z.toFixed(3)),
         hp: player.hp,
@@ -190,7 +217,7 @@ function cleanFighter(fighter) {
 
 function publicRooms() {
   return [...rooms.values()]
-    .filter(room => !room.isPrivate)
+    .filter(room => !room.isPrivate && !room.match?.started)
     .map(room => ({
       id: room.id,
       name: room.name,
@@ -243,6 +270,11 @@ function leaveRoom(socket) {
 function joinRoom(socket, room, player) {
   if (!room) {
     socket.emit('room:error', 'Room not found.');
+    return;
+  }
+
+  if (room.match?.started && !room.members.has(socket.id)) {
+    socket.emit('room:error', 'This match has already started.');
     return;
   }
 
@@ -331,7 +363,7 @@ io.on('connection', socket => {
 
   socket.on('room:quick-play', data => {
     const room = [...rooms.values()].find(
-      r => !r.isPrivate && r.members.size < r.maxPlayers
+      r => !r.isPrivate && !r.match?.started && r.members.size < r.maxPlayers
     );
 
     if (room) {

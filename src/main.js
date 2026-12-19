@@ -51,6 +51,7 @@ let selectedFighter =
 let soloFight = null;
 let multiplayerFight = null;
 let roomCapacity = 10;
+let currentRoomIsPrivate = false;
 
 function fighterDisplayName(id) {
   return fighterNames.get(id) || fighterNames.get('void-mage');
@@ -332,10 +333,25 @@ function updateRoomMembers(members) {
     members
       .map(member => `${member.name} — ${fighterDisplayName(member.fighter)}`)
       .join(' · ');
+  const solo = members.length === 1;
+  $('#room-title').textContent = solo
+    ? 'Ready to enter the arena?'
+    : currentRoomIsPrivate
+      ? 'Invite your friends.'
+      : 'Lobby ready.';
+  $('#room-description').textContent = solo
+    ? currentRoomIsPrivate
+      ? 'Train alone against a dummy, or share your code to invite friends.'
+      : 'Enter now to practice against a stationary training dummy.'
+    : currentRoomIsPrivate
+      ? 'Share this code so they can join your private lobby.'
+      : 'The host can start the match when everyone is ready.';
   const isOwner = members.some(member => member.isOwner);
   const startButton = $('#start-match');
   startButton.disabled = !isOwner;
-  startButton.textContent = isOwner ? 'START MATCH' : 'WAITING FOR HOST';
+  startButton.textContent = isOwner
+    ? solo ? 'ENTER ARENA' : 'START MATCH'
+    : 'WAITING FOR HOST';
 }
 
 socket.on('match:started', payload => {
@@ -407,11 +423,8 @@ function joinRoom(id) {
 function showRoom(room) {
   roomCapacity = room.maxPlayers || 10;
   const isPrivate = room.isPrivate;
+  currentRoomIsPrivate = isPrivate;
   $('#room-type').textContent = isPrivate ? 'PRIVATE ARENA' : 'PUBLIC LOBBY';
-  $('#room-title').textContent = isPrivate ? 'Invite your friends.' : 'You joined the lobby.';
-  $('#room-description').textContent = isPrivate
-    ? 'Share this code so they can join your private lobby.'
-    : 'Wait for players to join, then the host can start the match.';
   $('#room-invite').classList.toggle('hidden', !isPrivate);
   $('#created-code').textContent = room.code || '';
   updateRoomMembers(room.members || []);

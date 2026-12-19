@@ -832,7 +832,8 @@ export function startSoloFight(character, onExit) {
 const MULTIPLAYER_COLORS = {
   'void-mage': 0x1679bd,
   brawler: 0xe87b2d,
-  gambler: 0x2abe72
+  gambler: 0x2abe72,
+  'training-dummy': 0x85745f
 };
 
 class MultiplayerFight {
@@ -863,11 +864,12 @@ class MultiplayerFight {
   }
 
   setUpScreen() {
+    const trainingMode = this.payload.players.some(player => player.isDummy);
     this.screen.innerHTML = `
       <div class="game-world" id="game-world"></div>
       <div class="game-topbar">
         <button class="game-exit" id="exit-game" type="button">EXIT MATCH</button>
-        <div class="game-brand">SORCERER <b>SHOWDOWN</b><small>LIVE ARENA · 10 PLAYER CAPACITY</small></div>
+        <div class="game-brand">SORCERER <b>SHOWDOWN</b><small>${trainingMode ? 'TRAINING MODE · DUMMY' : 'LIVE ARENA · 10 PLAYER CAPACITY'}</small></div>
         <div class="game-live"><i></i> LIVE</div>
       </div>
       <div class="fight-message" id="fight-message">FIGHT!</div>
@@ -949,11 +951,22 @@ class MultiplayerFight {
       root.add(head);
       const marker = new THREE.Mesh(
         new THREE.RingGeometry(0.9, 1.05, 24),
-        new THREE.MeshBasicMaterial({ color: player.id === this.selfId ? 0x74dcff : 0xffffff, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({
+          color: player.isDummy ? 0xffc857 : player.id === this.selfId ? 0x74dcff : 0xffffff,
+          side: THREE.DoubleSide
+        })
       );
       marker.rotation.x = -Math.PI / 2;
       marker.position.y = 0.02;
       root.add(marker);
+      if (player.isDummy) {
+        const target = new THREE.Mesh(
+          new THREE.RingGeometry(0.12, 0.25, 16),
+          new THREE.MeshBasicMaterial({ color: 0xff5d4f, side: THREE.DoubleSide })
+        );
+        target.position.set(0, 1.48, 0.3);
+        root.add(target);
+      }
       this.scene.add(root);
       fighter = { root, body, head, state: player };
       this.players.set(player.id, fighter);
@@ -974,6 +987,8 @@ class MultiplayerFight {
     const self = state.players.find(player => player.id === this.selfId);
     const status = [];
     if (self) status.push(`${self.name} · ${Math.max(0, self.hp)} / ${self.maxHp} HP`);
+    const dummy = state.players.find(player => player.isDummy);
+    if (dummy) status.push(`DUMMY · ${Math.max(0, dummy.hp)} / ${dummy.maxHp} HP`);
     status.push(`${alive}/${state.players.length} ALIVE`);
     $('#game-status', this.screen).textContent = status.join('  ·  ');
 
