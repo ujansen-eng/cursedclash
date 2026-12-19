@@ -1,6 +1,7 @@
 
 import * as THREE from 'three';
 import { io } from 'socket.io-client';
+import { startSoloFight } from './game.js';
 import './style.css';
 
 let firebaseSdk = null;
@@ -47,6 +48,8 @@ let selectedFighter =
   fighterCards.find(card => card.classList.contains('active'))?.dataset.fighter ||
   fighterCards[0]?.dataset.fighter ||
   'void-mage';
+let soloFight = null;
+let roomCapacity = 10;
 
 function fighterDisplayName(id) {
   return fighterNames.get(id) || fighterNames.get('void-mage');
@@ -82,6 +85,19 @@ syncFighterSelection();
 
 fighterCards.forEach(card => {
   card.addEventListener('click', () => selectFighter(card));
+});
+
+$('#solo-play').addEventListener('click', () => {
+  if (soloFight) return;
+
+  $('#app').classList.add('hidden');
+  $('#game-screen').classList.remove('hidden');
+  soloFight = startSoloFight(fighterDisplayName(selectedFighter), () => {
+    soloFight = null;
+    $('#game-screen').classList.add('hidden');
+    $('#game-screen').replaceChildren();
+    $('#app').classList.remove('hidden');
+  });
 });
 
 function toast(message) {
@@ -291,7 +307,7 @@ socket.on('lobbies:update', rooms => {
         <b>${escapeHtml(room.name)}</b>
         <small>${room.players}/${room.maxPlayers} PLAYERS · PUBLIC</small>
       </div>
-      <button class="join-lobby" data-id="${escapeHtml(room.id)}">JOIN</button>
+      <button class="join-lobby" data-id="${escapeHtml(room.id)}" ${room.players >= room.maxPlayers ? 'disabled' : ''}>${room.players >= room.maxPlayers ? 'FULL' : 'JOIN'}</button>
     </div>
   `).join('');
 
@@ -302,17 +318,20 @@ socket.on('lobbies:update', rooms => {
 
 socket.on('room:joined', room => {
   toast(`Joined ${room.name} as ${fighterDisplayName(selectedFighter)}`);
-  if (room.isPrivate) showRoom(room.code, room.members);
+  if (room.isPrivate) showRoom(room.code, room.members, room.maxPlayers);
 });
 
 socket.on('room:error', message => toast(message));
 
-socket.on('room:members', members => {
+socket.on('room:members', members => updateRoomMembers(members));
+
+function updateRoomMembers(members) {
+  $('#room-capacity').textContent = `${members.length}/${roomCapacity} PLAYERS`;
   $('#room-members').textContent =
     members
       .map(member => `${member.name} — ${fighterDisplayName(member.fighter)}`)
       .join(' · ');
-});
+}
 
 socket.on('match:started', () =>
   toast('Match starting! Multiplayer combat is the next development stage.')
@@ -367,10 +386,10 @@ function joinRoom(id) {
   });
 }
 
-function showRoom(code, members = []) {
+function showRoom(code, members = [], maxPlayers = 10) {
+  roomCapacity = maxPlayers || 10;
   $('#created-code').textContent = code;
-  $('#room-members').textContent =
-    members.map(member => member.name).join(' · ');
+  updateRoomMembers(members);
   $('#room-modal').classList.remove('hidden');
 }
 
