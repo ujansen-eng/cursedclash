@@ -16,6 +16,7 @@ const io = new Server(httpServer, {
 
 const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 10;
+const ARENA_RADIUS = 54;
 
 const rooms = new Map();
 const players = new Map();
@@ -41,83 +42,208 @@ function stopMatch(room) {
   if (room.match) room.match.started = false;
 }
 
-function startMatch(socket, room) {
-  if (!room || room.ownerId !== socket.id) {
-    socket.emit('room:error', 'Only the room owner can start.');
-    return;
+function makeMatchPlayer(id, member, x, z, angle) {
+  const fighter = cleanFighter(member.fighter);
+  const stats = fighterStats[fighter];
+  return {
+    id,
+    uid: member.uid,
+    name: member.name,
+    fighter,
+    x,
+    z,
+    spawnX: x,
+    spawnZ: z,
+    hp: stats.hp,
+    maxHp: stats.hp,
+    move: stats.move,
+    basic: stats.basic,
+    dead: false,
+    angle,
+    attackCooldown: 0,
+    skillCooldown: [0, 0, 0, 0],
+    stun: 0,
+    blocking: false,
+    evasiveCharges: 0,
+    evasiveTimer: 0,
+    evasiveDirection: { x: 0, z: 0 },
+    dashTimer: 0,
+    dashCooldown: 0,
+    dashHit: false,
+    dashWasDown: false,
+    dashDirection: { x: 0, z: 1 },
+    ultimateMeter: 0,
+    ultimateUntil: 0,
+    ultimateType: null,
+    ultimateTick: 0,
+    jackpotUntil: 0,
+    invulnerableUntil: Date.now() + 1200,
+    isDummy: false,
+    input: {
+      x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
+      dash: false, evasive: 0, ultimate: false, block: false
+    }
+  };
+}
+
+function makeTrainingDummy(roomId) {
+  const id = `training-dummy:${roomId}`;
+  return {
+    id,
+    uid: null,
+    name: 'Training Dummy',
+    fighter: 'training-dummy',
+    x: 0,
+    z: 0,
+    spawnX: 0,
+    spawnZ: 0,
+    hp: 250,
+    maxHp: 250,
+    move: 0,
+    basic: 0,
+    dead: false,
+    angle: 0,
+    attackCooldown: 0,
+    skillCooldown: [0, 0, 0, 0],
+    stun: 0,
+    blocking: false,
+    evasiveCharges: 0,
+    evasiveTimer: 0,
+    evasiveDirection: { x: 0, z: 0 },
+    dashTimer: 0,
+    dashCooldown: 0,
+    dashHit: false,
+    dashWasDown: false,
+    dashDirection: { x: 0, z: 1 },
+    ultimateMeter: 0,
+    ultimateUntil: 0,
+    ultimateType: null,
+    ultimateTick: 0,
+    jackpotUntil: 0,
+    invulnerableUntil: 0,
+    respawnAt: 0,
+    isDummy: true,
+    input: {
+      x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
+      dash: false, evasive: 0, ultimate: false, block: false
+    }
+  };
+}
+
+function serializeMatchPlayer(player) {
+  return {
+    id: player.id,
+    name: player.name,
+    fighter: player.fighter,
+    isDummy: player.isDummy,
+    x: Number(player.x.toFixed(3)),
+    z: Number(player.z.toFixed(3)),
+    hp: player.hp,
+    maxHp: player.maxHp,
+    dead: player.dead,
+    stun: player.stun,
+    blocking: player.blocking,
+    evasiveCharges: player.evasiveCharges,
+    ultimateMeter: player.ultimateMeter,
+    ultimateType: player.ultimateType,
+    ultimateUntil: player.ultimateUntil,
+    jackpotUntil: player.jackpotUntil,
+    angle: Number(player.angle.toFixed(3)),
+    attackCooldown: Number(player.attackCooldown.toFixed(2)),
+    skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
+  };
+}
+
+function matchStartPayload(room) {
+  return {
+    roomId: room.id,
+    roomCode: room.isPrivate ? room.code : null,
+    players: [...room.match.players.values()].map(serializeMatchPlayer)
+  };
+}
+
+function emitMatchState(room) {
+  if (!room.match?.started) return;
+  io.to(room.id).emit('match:state', {
+    players: [...room.match.players.values()].map(serializeMatchPlayer)
+  });
+}
+
+function respawnPlayer(player, now) {
+  player.dead = false;
+  player.hp = player.maxHp;
+  player.x = player.spawnX;
+  player.z = player.spawnZ;
+  player.angle = Math.atan2(-player.x, -player.z);
+  player.attackCooldown = 0;
+  player.skillCooldown = [0, 0, 0, 0];
+  player.stun = 0;
+  player.blocking = false;
+  player.evasiveCharges = 0;
+  player.evasiveTimer = 0;
+  player.dashTimer = 0;
+  player.dashCooldown = 0;
+  player.dashHit = false;
+  player.dashWasDown = false;
+  player.ultimateMeter = 0;
+  player.ultimateUntil = 0;
+  player.ultimateType = null;
+  player.ultimateTick = 0;
+  player.jackpotUntil = 0;
+  player.invulnerableUntil = now + 1200;
+  player.respawnAt = 0;
+  player.input = {
+    x: 0, z: 0, attack: false, skill: null, respawn: false, facing: null,
+    dash: false, evasive: 0, ultimate: false, block: false
+  };
+}
+
+function damagePlayer(target, damage, now, attacker = null) {
+  if (target.dead || target.invulnerableUntil > now || target.jackpotUntil > now) return 0;
+  if (target.input.block && target.stun <= 0) damage *= 0.2;
+  const dealt = Math.min(target.hp, damage);
+  target.hp = Math.max(0, target.hp - dealt);
+  if (dealt > 0) {
+    target.evasiveCharges = 1;
+    target.ultimateMeter = clamp(target.ultimateMeter + dealt * 0.0125, 0, 100);
+    if (attacker && !attacker.isDummy) {
+      attacker.evasiveCharges = 1;
+      attacker.ultimateMeter = clamp(attacker.ultimateMeter + dealt * 0.025, 0, 100);
+    }
   }
-  if (room.members.size === 0) {
-    socket.emit('room:error', 'Join the lobby before starting.');
-    return;
+  if (target.hp === 0) {
+    target.dead = true;
+    target.blocking = false;
+    if (target.isDummy) target.respawnAt = now + 1800;
   }
-  if (room.match?.started) return;
+  return dealt;
+}
+
+function startMatch(room) {
+  if (!room || room.members.size === 0 || room.match?.started) return;
 
   const entries = [...room.members.entries()];
-  const soloTraining = entries.length === 1;
   const matchPlayers = new Map();
   entries.forEach(([socketId, member], index) => {
-    const fighterId = cleanFighter(member.fighter);
-    const stats = fighterStats[fighterId];
-    const angle = (index / entries.length) * Math.PI * 2;
-    const radius = entries.length > 1 ? 8 : 0;
-    matchPlayers.set(socketId, {
-      id: socketId,
-      uid: member.uid,
-      name: member.name,
-      fighter: fighterId,
-      x: soloTraining ? 0 : Math.cos(angle) * radius,
-      z: soloTraining ? 4 : Math.sin(angle) * radius,
-      hp: stats.hp,
-      maxHp: stats.hp,
-      move: stats.move,
-      basic: stats.basic,
-      dead: false,
-      angle: soloTraining ? Math.PI : angle,
-      attackCooldown: 0,
-      skillCooldown: [0, 0, 0, 0],
-      isDummy: false,
-      input: { x: 0, z: 0, attack: false, skill: null }
-    });
+    const soloSpawn = entries.length === 1;
+    const angle = soloSpawn ? Math.PI / 2 : (index / entries.length) * Math.PI * 2;
+    const radius = soloSpawn ? 5 : 8;
+    matchPlayers.set(
+      socketId,
+      makeMatchPlayer(
+        socketId,
+        member,
+        soloSpawn ? 0 : Math.cos(angle) * radius,
+        soloSpawn ? 5 : Math.sin(angle) * radius,
+        soloSpawn ? Math.PI : angle
+      )
+    );
   });
-
-  if (soloTraining) {
-    const id = `training-dummy:${room.id}`;
-    matchPlayers.set(id, {
-      id,
-      uid: null,
-      name: 'Training Dummy',
-      fighter: 'training-dummy',
-      x: 0,
-      z: -4,
-      hp: 250,
-      maxHp: 250,
-      move: 0,
-      basic: 0,
-      dead: false,
-      angle: 0,
-      attackCooldown: 0,
-      skillCooldown: [0, 0, 0, 0],
-      isDummy: true,
-      input: { x: 0, z: 0, attack: false, skill: null }
-    });
-  }
+  const dummy = makeTrainingDummy(room.id);
+  matchPlayers.set(dummy.id, dummy);
 
   room.match = { started: true, players: matchPlayers };
-  updateLobbies();
-  io.to(room.id).emit('match:started', {
-    roomId: room.id,
-    players: [...matchPlayers.values()].map(player => ({
-      id: player.id,
-      name: player.name,
-      fighter: player.fighter,
-      isDummy: player.isDummy,
-      x: player.x,
-      z: player.z,
-      hp: player.hp,
-      maxHp: player.maxHp,
-      dead: player.dead
-    }))
-  });
+  io.to(room.id).emit('match:started', matchStartPayload(room));
 
   let last = Date.now();
   const interval = setInterval(() => {
@@ -129,71 +255,161 @@ function startMatch(socket, room) {
     for (const player of matchPlayers.values()) {
       player.attackCooldown = Math.max(0, player.attackCooldown - dt);
       player.skillCooldown = player.skillCooldown.map(value => Math.max(0, value - dt));
-      if (player.dead) continue;
-
-      const input = player.input;
-      let x = clamp(Number(input.x) || 0, -1, 1);
-      let z = clamp(Number(input.z) || 0, -1, 1);
-      if (x !== 0 || z !== 0) {
-        const length = Math.hypot(x, z) || 1;
-        x /= length;
-        z /= length;
-        player.x += x * player.move * dt;
-        player.z += z * player.move * dt;
-        const radius = Math.hypot(player.x, player.z);
-        if (radius > 17) {
-          player.x *= 17 / radius;
-          player.z *= 17 / radius;
+      player.stun = Math.max(0, player.stun - dt);
+      player.dashTimer = Math.max(0, player.dashTimer - dt);
+      player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+      player.evasiveTimer = Math.max(0, player.evasiveTimer - dt);
+      if (player.ultimateUntil <= now) player.ultimateType = null;
+      if (player.dead) {
+        if (player.isDummy) {
+          if (now < player.respawnAt) continue;
+        } else if (!player.input.respawn) {
+          continue;
         }
-        player.angle = Math.atan2(x, z);
+        respawnPlayer(player, now);
       }
 
-      if (input.attack && player.attackCooldown <= 0) {
+      const input = player.input;
+      input.respawn = false;
+      if (Number.isFinite(input.facing)) player.angle = input.facing;
+
+      let usedEvasive = false;
+      const evasiveSide = Math.sign(Number(input.evasive) || 0);
+      if (evasiveSide && player.stun > 0 && player.evasiveCharges > 0) {
+        const rightX = Math.cos(player.angle);
+        const rightZ = -Math.sin(player.angle);
+        player.evasiveDirection = {
+          x: rightX * evasiveSide,
+          z: rightZ * evasiveSide
+        };
+        player.evasiveCharges = 0;
+        player.evasiveTimer = 0.2;
+        player.stun = 0;
+        usedEvasive = true;
+      }
+
+      if (input.dash && !player.dashWasDown && !usedEvasive &&
+          player.stun <= 0 && !player.blocking && player.dashCooldown <= 0) {
+        player.dashTimer = 0.22;
+        player.dashCooldown = 0.9;
+        player.dashHit = false;
+      }
+      player.dashWasDown = Boolean(input.dash);
+
+      if (input.ultimate && player.ultimateMeter >= 100) {
+        player.ultimateMeter = 0;
+        player.ultimateUntil = now + 14000;
+        player.ultimateTick = now;
+        if (player.fighter === 'void-mage') {
+          player.ultimateType = 'void-mage';
+          for (const target of matchPlayers.values()) {
+            if (target.id === player.id || target.dead || target.isDummy) continue;
+            if (Math.hypot(target.x - player.x, target.z - player.z) <= 18) {
+              target.stun = Math.max(target.stun, 14);
+              target.blocking = false;
+            }
+          }
+        } else if (player.fighter === 'brawler') {
+          player.ultimateType = 'brawler';
+        } else {
+          player.ultimateType = 'gambler';
+          if (Math.random() < 0.3) player.jackpotUntil = now + 60000;
+        }
+      }
+
+      player.blocking = Boolean(input.block && player.stun <= 0 &&
+        player.dashTimer <= 0 && player.evasiveTimer <= 0);
+      if (player.ultimateType === 'brawler' && player.ultimateUntil > now &&
+          player.ultimateTick <= now) {
+        player.ultimateTick = now + 400;
+        for (const target of matchPlayers.values()) {
+          if (target.id === player.id || target.dead) continue;
+          if (Math.hypot(target.x - player.x, target.z - player.z) <= 16) {
+            const slashDamage = target.stun > 0 ? 10 : 4;
+            damagePlayer(target, target.input.block && target.stun <= 0 ? slashDamage * 0.08 : slashDamage,
+              now, player);
+          }
+        }
+      }
+
+      if (player.evasiveTimer > 0) {
+        player.x += player.evasiveDirection.x * 23 * dt;
+        player.z += player.evasiveDirection.z * 23 * dt;
+      } else if (player.dashTimer > 0) {
+        player.dashDirection = { x: Math.sin(player.angle), z: Math.cos(player.angle) };
+        player.x += player.dashDirection.x * 26 * dt;
+        player.z += player.dashDirection.z * 26 * dt;
+        if (!player.dashHit) {
+          for (const target of matchPlayers.values()) {
+            if (target.id === player.id || target.dead) continue;
+            if (Math.hypot(target.x - player.x, target.z - player.z) <= 2.8) {
+              player.dashHit = true;
+              if (damagePlayer(target, player.basic * 0.55 *
+                (player.jackpotUntil > now ? 1.5 : 1), now, player) > 0 &&
+                !target.input.block) target.stun = Math.max(target.stun, 0.55);
+              break;
+            }
+          }
+        }
+      } else if (player.stun <= 0 && !player.blocking) {
+        let x = clamp(Number(input.x) || 0, -1, 1);
+        let z = clamp(Number(input.z) || 0, -1, 1);
+        if (x !== 0 || z !== 0) {
+          const length = Math.hypot(x, z) || 1;
+          x /= length;
+          z /= length;
+          player.x += x * player.move * dt;
+          player.z += z * player.move * dt;
+          if (!Number.isFinite(input.facing)) player.angle = Math.atan2(x, z);
+        }
+      }
+      const radius = Math.hypot(player.x, player.z);
+      if (radius > ARENA_RADIUS) {
+        player.x *= ARENA_RADIUS / radius;
+        player.z *= ARENA_RADIUS / radius;
+      }
+
+      if (input.attack && player.attackCooldown <= 0 && player.stun <= 0 &&
+          !player.blocking && player.dashTimer <= 0 && !usedEvasive) {
         player.attackCooldown = 0.42;
         for (const target of matchPlayers.values()) {
           if (target.id === player.id || target.dead) continue;
           if (Math.hypot(target.x - player.x, target.z - player.z) <= 2.8) {
-            target.hp = Math.max(0, target.hp - player.basic);
-            if (target.hp <= 0) target.dead = true;
+            const power = player.jackpotUntil > now ? 1.5 :
+              player.ultimateType === 'void-mage' ? 1.5 :
+                player.ultimateType === 'brawler' ? 1.3 : 1;
+            if (damagePlayer(target, player.basic * power, now, player) > 0 && !target.input.block) {
+              target.stun = Math.max(target.stun, 0.25);
+            }
           }
         }
       }
 
       const skillIndex = input.skill === null ? -1 : Number(input.skill);
-      if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3) {
+      if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3 &&
+          player.stun <= 0 && !player.blocking) {
         if (player.skillCooldown[skillIndex] <= 0) {
           const cooldowns = [2.5, 5, 7, 14];
-          player.skillCooldown[skillIndex] = cooldowns[skillIndex];
-          const damage = [55, 90, 75, 160][skillIndex];
+          const cooldownMultiplier = player.ultimateType === 'void-mage' ? 0.65 : 1;
+          player.skillCooldown[skillIndex] = cooldowns[skillIndex] * cooldownMultiplier;
+          const damage = [55, 90, 75, 160][skillIndex] *
+            (player.jackpotUntil > now ? 1.5 : player.ultimateType === 'void-mage' ? 1.5 : 1);
           for (const target of matchPlayers.values()) {
             if (target.id === player.id || target.dead) continue;
             if (Math.hypot(target.x - player.x, target.z - player.z) <= (skillIndex === 3 ? 6 : 4.5)) {
-              target.hp = Math.max(0, target.hp - damage);
-              if (target.hp <= 0) target.dead = true;
+              if (damagePlayer(target, damage, now, player) > 0 && !target.input.block) {
+                target.stun = Math.max(target.stun, 0.4);
+              }
             }
           }
         }
       }
       input.attack = false;
       input.skill = null;
+      input.ultimate = false;
     }
 
-    io.to(room.id).emit('match:state', {
-      players: [...matchPlayers.values()].map(player => ({
-        id: player.id,
-        name: player.name,
-        fighter: player.fighter,
-        isDummy: player.isDummy,
-        x: Number(player.x.toFixed(3)),
-        z: Number(player.z.toFixed(3)),
-        hp: player.hp,
-        maxHp: player.maxHp,
-        dead: player.dead,
-        angle: Number(player.angle.toFixed(3)),
-        attackCooldown: Number(player.attackCooldown.toFixed(2)),
-        skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
-      }))
-    });
+    emitMatchState(room);
   }, 50);
   room.matchInterval = interval;
   matchLoops.set(room.id, interval);
@@ -217,7 +433,7 @@ function cleanFighter(fighter) {
 
 function publicRooms() {
   return [...rooms.values()]
-    .filter(room => !room.isPrivate && !room.match?.started)
+    .filter(room => !room.isPrivate)
     .map(room => ({
       id: room.id,
       name: room.name,
@@ -230,18 +446,6 @@ function updateLobbies() {
   io.emit('lobbies:update', publicRooms());
 }
 
-function roomMembers(room) {
-  return [...room.members.entries()].map(([socketId, player]) => ({
-    name: player.name,
-    fighter: player.fighter,
-    isOwner: socketId === room.ownerId
-  }));
-}
-
-function updateMembers(room) {
-  io.to(room.id).emit('room:members', roomMembers(room));
-}
-
 function leaveRoom(socket) {
   const roomId = socket.data.roomId;
   if (!roomId) return;
@@ -250,16 +454,14 @@ function leaveRoom(socket) {
 
   if (room) {
     room.members.delete(socket.id);
+    room.match?.players.delete(socket.id);
     socket.leave(roomId);
 
     if (room.members.size === 0) {
       rooms.delete(roomId);
       stopMatch(room);
     } else {
-      if (room.ownerId === socket.id) {
-        room.ownerId = room.members.keys().next().value;
-      }
-      updateMembers(room);
+      emitMatchState(room);
     }
   }
 
@@ -273,16 +475,23 @@ function joinRoom(socket, room, player) {
     return;
   }
 
-  if (room.match?.started && !room.members.has(socket.id)) {
-    socket.emit('room:error', 'This match has already started.');
-    return;
-  }
-
   if (room.members.size >= room.maxPlayers && !room.members.has(socket.id)) {
     socket.emit('room:error', 'This room is full.');
     return;
   }
 
+  if (socket.data.roomId === room.id && room.members.has(socket.id)) {
+    socket.emit('room:joined', {
+      name: room.name,
+      isPrivate: room.isPrivate,
+      code: room.code,
+      maxPlayers: room.maxPlayers
+    });
+    if (room.match?.started) socket.emit('match:started', matchStartPayload(room));
+    return;
+  }
+
+  const matchAlreadyRunning = Boolean(room.match?.started);
   leaveRoom(socket);
 
   const member = {
@@ -299,11 +508,28 @@ function joinRoom(socket, room, player) {
     name: room.name,
     isPrivate: room.isPrivate,
     code: room.code,
-    maxPlayers: room.maxPlayers,
-    members: roomMembers(room)
+    maxPlayers: room.maxPlayers
   });
 
-  updateMembers(room);
+  if (matchAlreadyRunning) {
+    const index = room.members.size - 1;
+    const angle = (index / MAX_PLAYERS) * Math.PI * 2;
+    room.match.players.set(
+      socket.id,
+      makeMatchPlayer(
+        socket.id,
+        member,
+        Math.cos(angle) * 8,
+        Math.sin(angle) * 8,
+        angle
+      )
+    );
+    socket.emit('match:started', matchStartPayload(room));
+    emitMatchState(room);
+  } else {
+    startMatch(room);
+  }
+
   updateLobbies();
 }
 
@@ -315,23 +541,12 @@ function createRoom(socket, player, isPrivate) {
     name: isPrivate ? 'Private Match' : 'Public Match',
     isPrivate,
     code: isPrivate ? makeCode() : null,
-    ownerId: socket.id,
     maxPlayers: MAX_PLAYERS,
     members: new Map()
   };
 
   rooms.set(id, room);
   joinRoom(socket, room, player);
-
-  if (isPrivate) {
-    socket.emit('room:joined', {
-      name: room.name,
-      isPrivate: true,
-      code: room.code,
-      maxPlayers: room.maxPlayers,
-      members: roomMembers(room)
-    });
-  }
 }
 
 io.on('connection', socket => {
@@ -363,7 +578,7 @@ io.on('connection', socket => {
 
   socket.on('room:quick-play', data => {
     const room = [...rooms.values()].find(
-      r => !r.isPrivate && !r.match?.started && r.members.size < r.maxPlayers
+      r => !r.isPrivate && r.members.size < r.maxPlayers
     );
 
     if (room) {
@@ -394,21 +609,24 @@ io.on('connection', socket => {
     joinRoom(socket, room, data?.player || {});
   });
 
-  socket.on('room:start', () => {
-    const room = rooms.get(socket.data.roomId);
-    startMatch(socket, room);
-  });
+  socket.on('room:leave', () => leaveRoom(socket));
 
   socket.on('match:input', input => {
     const roomId = socket.data.roomId;
     const room = rooms.get(roomId);
     const player = room?.match?.players?.get(socket.id);
-    if (!player || player.dead) return;
+    if (!player) return;
     player.input = {
       x: clamp(Number(input?.x) || 0, -1, 1),
       z: clamp(Number(input?.z) || 0, -1, 1),
       attack: Boolean(input?.attack),
-      skill: Number.isInteger(input?.skill) ? input.skill : null
+      skill: Number.isInteger(input?.skill) ? input.skill : null,
+      respawn: Boolean(input?.respawn),
+      dash: Boolean(input?.dash),
+      evasive: clamp(Number(input?.evasive) || 0, -1, 1),
+      ultimate: Boolean(input?.ultimate),
+      block: Boolean(input?.block),
+      facing: Number.isFinite(input?.facing) ? input.facing : null
     };
   });
 

@@ -50,8 +50,6 @@ let selectedFighter =
   'void-mage';
 let soloFight = null;
 let multiplayerFight = null;
-let roomCapacity = 10;
-let currentRoomIsPrivate = false;
 
 function fighterDisplayName(id) {
   return fighterNames.get(id) || fighterNames.get('void-mage');
@@ -320,42 +318,11 @@ socket.on('lobbies:update', rooms => {
 
 socket.on('room:joined', room => {
   toast(`Joined ${room.name} as ${fighterDisplayName(selectedFighter)}`);
-  showRoom(room);
 });
 
 socket.on('room:error', message => toast(message));
 
-socket.on('room:members', members => updateRoomMembers(members));
-
-function updateRoomMembers(members) {
-  $('#room-capacity').textContent = `${members.length}/${roomCapacity} PLAYERS`;
-  $('#room-members').textContent =
-    members
-      .map(member => `${member.name} — ${fighterDisplayName(member.fighter)}`)
-      .join(' · ');
-  const solo = members.length === 1;
-  $('#room-title').textContent = solo
-    ? 'Ready to enter the arena?'
-    : currentRoomIsPrivate
-      ? 'Invite your friends.'
-      : 'Lobby ready.';
-  $('#room-description').textContent = solo
-    ? currentRoomIsPrivate
-      ? 'Train alone against a dummy, or share your code to invite friends.'
-      : 'Enter now to practice against a stationary training dummy.'
-    : currentRoomIsPrivate
-      ? 'Share this code so they can join your private lobby.'
-      : 'The host can start the match when everyone is ready.';
-  const isOwner = members.some(member => member.isOwner);
-  const startButton = $('#start-match');
-  startButton.disabled = !isOwner;
-  startButton.textContent = isOwner
-    ? solo ? 'ENTER ARENA' : 'START MATCH'
-    : 'WAITING FOR HOST';
-}
-
 socket.on('match:started', payload => {
-  $('#room-modal').classList.add('hidden');
   $('#app').classList.add('hidden');
   $('#game-screen').classList.remove('hidden');
   multiplayerFight = startMultiplayerFight(
@@ -364,6 +331,7 @@ socket.on('match:started', payload => {
     fighterDisplayName(selectedFighter),
     () => {
       multiplayerFight = null;
+      socket.emit('room:leave');
       $('#game-screen').classList.add('hidden');
       $('#game-screen').replaceChildren();
       $('#app').classList.remove('hidden');
@@ -420,17 +388,6 @@ function joinRoom(id) {
   });
 }
 
-function showRoom(room) {
-  roomCapacity = room.maxPlayers || 10;
-  const isPrivate = room.isPrivate;
-  currentRoomIsPrivate = isPrivate;
-  $('#room-type').textContent = isPrivate ? 'PRIVATE ARENA' : 'PUBLIC LOBBY';
-  $('#room-invite').classList.toggle('hidden', !isPrivate);
-  $('#created-code').textContent = room.code || '';
-  updateRoomMembers(room.members || []);
-  $('#room-modal').classList.remove('hidden');
-}
-
 $('#quick-play').onclick = () => {
   socket.emit('room:quick-play', { player: playerInfo() });
 };
@@ -447,16 +404,6 @@ $('#join-private').onclick = () => {
 };
 
 $('#refresh').onclick = () => socket.emit('lobbies:list');
-
-$('#close-modal').onclick = () =>
-  $('#room-modal').classList.add('hidden');
-
-$('#copy-code').onclick = async () => {
-  await navigator.clipboard.writeText($('#created-code').textContent);
-  toast('Room code copied');
-};
-
-$('#start-match').onclick = () => socket.emit('room:start');
 
 $('#add-friend').onclick = () => {
   const name = $('#friend-name').value.trim();

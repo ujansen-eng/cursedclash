@@ -10,10 +10,24 @@ A browser arena prototype for the Hexbound project, built with Three.js, Vite, S
 - Signed-in profiles save a display name and selected fighter in Firestore. The saved fighter is restored on the next visit, and Firebase keeps the sign-in session in the browser.
 - Public and private lobby controls backed by the Socket.IO server.
 - Solo combat against a CPU opponent with the three selectable fighters.
-- Public and private lobbies can hold up to 10 players. A solo lobby can enter the arena immediately with a stationary 250 HP training dummy; the dummy does not fight back.
-- An original neon-lit urban district map for the solo arena.
+- Public and private free-for-all arenas hold up to 10 players and start immediately. A stationary 250 HP training dummy appears in every arena and automatically resets after being defeated.
+- Defeated players can press R or use the on-screen respawn button; characters collapse while down, and the solo CPU returns after a short delay.
+- The solo arena has roughly 10 times the original playable area, and Shift Lock provides pointer-locked, camera-relative movement. The compact fight HUD shows your health and Evasive/Ultimate meters.
+- Solo and multiplayer combat include stunned M1 hits, a steerable Q dash, charge-based Evasive, blocking, and G-activated ultimates. The meters fill from damage dealt or received; they do not track kills.
+- Void Mage's ultimate stuns nearby opponents for 14 seconds and improves his skills; Brawler's original slash-domain can be mitigated by blocking; Gambler has a 30% Jackpot chance for 60 seconds of invulnerability and increased damage.
+- An original neon-lit urban district map.
 
-Friends lists and fighter-specific multiplayer abilities are planned features. Multiplayer matches synchronize basic movement and attacks. Guests can play without signing in, but guest selections are kept only in that browser.
+Friends lists are a planned feature. Multiplayer matches synchronize movement, combat, meters, and ultimates. Guests can play without signing in, but guest selections are kept only in that browser.
+
+## Combat controls
+
+- **J** or left mouse button: basic attack.
+- **1–4**: fighter skills.
+- **F**: hold to block.
+- **Q**: dash attack; while Shift Lock is active, move the mouse to steer during the dash.
+- **Q+A** or **Q+D** while stunned: consume an Evasive charge to escape.
+- **G**: activate the Ultimate when its meter is full.
+- Evasive charges are earned by landing hits or taking damage. Ultimate meter is earned from damage dealt or taken and is tuned around several opponents' worth of combat.
 
 ## Run locally
 
