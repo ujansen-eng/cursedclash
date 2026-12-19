@@ -24,7 +24,7 @@ Friends lists are a planned feature. Multiplayer matches synchronize movement, c
 - **J** or left mouse button: basic attack.
 - **1–4**: fighter skills.
 - **F**: hold to block.
-- **Q**: dash attack; while Shift Lock is active, move the mouse to steer during the dash.
+- **Q**: forward dash attack; hold **S+Q** for a backward dash. While Shift Lock is active, move the mouse to steer during the dash.
 - **Q+A** or **Q+D** while stunned: consume an Evasive charge to escape.
 - **G**: activate the Ultimate when its meter is full.
 - Evasive charges are earned by landing hits or taking damage. Ultimate meter is earned from damage dealt or taken and is tuned around several opponents' worth of combat.

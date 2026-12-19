@@ -1133,6 +1133,7 @@ class MultiplayerFight {
     this.socket = socket;
     this.payload = payload;
     this.character = character;
+    this.skills = ROSTER[character]?.skills || ROSTER['Void Mage'].skills;
     this.onExit = onExit;
     this.screen = document.querySelector('#game-screen');
     this.keys = new Set();
@@ -1184,13 +1185,25 @@ class MultiplayerFight {
       </div>
       <div class="fight-message" id="fight-message">FIGHT!</div>
       <div class="game-bottom">
-        <div class="game-abilities">
+        <div class="game-abilities network-abilities">
           <button class="ability-button" id="network-basic" type="button"><span class="ability-key">J</span><b>Basic Attack</b><small>READY</small></button>
-          <button class="ability-button" id="network-skill" type="button"><span class="ability-key">1</span><b>Skill</b><small>READY</small></button>
           <button class="game-respawn hidden" id="network-respawn" type="button">RESPAWN</button>
         </div>
       </div>`;
     this.world = $('#game-world', this.screen);
+    const abilities = $('.game-abilities', this.screen);
+    const respawn = $('#network-respawn', this.screen);
+    this.skillCooldownElements = this.skills.map((skill, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ability-button network-skill-button';
+      button.title = `${skill.name} · Press ${index + 1}`;
+      button.innerHTML = `<span class="ability-key">${index + 1}</span><b></b><small>READY</small>`;
+      $('b', button).textContent = skill.name;
+      button.addEventListener('click', () => { this.networkSkill = index; });
+      abilities.insertBefore(button, respawn);
+      return button;
+    });
     if (this.payload.roomCode) {
       const codeButton = document.createElement('button');
       codeButton.className = 'game-room-code';
@@ -1349,6 +1362,7 @@ class MultiplayerFight {
       const health = Math.max(0, self.hp) / self.maxHp;
       $('#game-player-name', this.screen).textContent = `${self.name} · YOU`;
       $('#game-player-hp', this.screen).textContent = `${Math.max(0, self.hp)} / ${self.maxHp}`;
+      $('#network-basic', this.screen).disabled = self.dead;
       $('#game-player-health-fill', this.screen).style.width = `${health * 100}%`;
       $('#game-player-health-fill', this.screen).style.backgroundColor =
         health > 0.6 ? '#46df7a' : health > 0.3 ? '#f2c84b' : '#f35465';
@@ -1358,6 +1372,12 @@ class MultiplayerFight {
         ? 'READY · G'
         : `${Math.floor(self.ultimateMeter || 0)}%`;
       $('#network-ultimate-meter', this.screen).style.width = `${clamp(self.ultimateMeter || 0, 0, 100)}%`;
+      this.skillCooldownElements.forEach((button, index) => {
+        const cooldown = Math.max(0, self.skillCooldown?.[index] || 0);
+        $('small', button).textContent = cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
+        button.disabled = cooldown > 0 || self.dead;
+        button.classList.toggle('cooling', cooldown > 0);
+      });
       if (self.ultimateType && self.ultimateType !== this.lastUltimateType) {
         const message = $('#fight-message', this.screen);
         const isJackpot = self.ultimateType === 'gambler' && self.jackpotUntil > Date.now();
@@ -1430,7 +1450,6 @@ class MultiplayerFight {
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     $('#network-basic', this.screen).addEventListener('click', () => { this.lastAttack = true; });
-    $('#network-skill', this.screen).addEventListener('click', () => { this.networkSkill = 0; });
     $('#shift-lock-toggle', this.screen).addEventListener('click', () => this.toggleShiftLock());
   }
 
@@ -1503,6 +1522,7 @@ class MultiplayerFight {
         skill: this.networkSkill ?? null,
         respawn: this.wantRespawn,
         dash: this.keys.has('q'),
+        dashBack: this.keys.has('q') && this.keys.has('s') && !this.keys.has('w'),
         evasive: this.keys.has('q') ? Number(this.keys.has('d')) - Number(this.keys.has('a')) : 0,
         ultimate: this.wantUltimate,
         block: this.keys.has('f'),
