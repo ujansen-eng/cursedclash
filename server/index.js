@@ -15,6 +15,7 @@ const io = new Server(httpServer, {
 });
 
 const PORT = process.env.PORT || 3000;
+const MAX_PLAYERS = 10;
 
 const rooms = new Map();
 const players = new Map();
@@ -91,7 +92,7 @@ function joinRoom(socket, room, player) {
     return;
   }
 
-  if (room.members.size >= room.maxPlayers) {
+  if (room.members.size >= room.maxPlayers && !room.members.has(socket.id)) {
     socket.emit('room:error', 'This room is full.');
     return;
   }
@@ -112,6 +113,7 @@ function joinRoom(socket, room, player) {
     name: room.name,
     isPrivate: room.isPrivate,
     code: room.code,
+    maxPlayers: room.maxPlayers,
     members: [...room.members.values()]
   });
 
@@ -128,7 +130,7 @@ function createRoom(socket, player, isPrivate) {
     isPrivate,
     code: isPrivate ? makeCode() : null,
     ownerId: socket.id,
-    maxPlayers: 2,
+    maxPlayers: MAX_PLAYERS,
     members: new Map()
   };
 
@@ -140,6 +142,7 @@ function createRoom(socket, player, isPrivate) {
       name: room.name,
       isPrivate: true,
       code: room.code,
+      maxPlayers: room.maxPlayers,
       members: [...room.members.values()]
     });
   }
