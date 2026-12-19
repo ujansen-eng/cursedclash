@@ -828,3 +828,246 @@ class SoloFight {
 export function startSoloFight(character, onExit) {
   return new SoloFight(document.querySelector('#game-screen'), character, onExit);
 }
+
+const MULTIPLAYER_COLORS = {
+  'void-mage': 0x1679bd,
+  brawler: 0xe87b2d,
+  gambler: 0x2abe72
+};
+
+class MultiplayerFight {
+  constructor(socket, payload, character, onExit) {
+    this.socket = socket;
+    this.payload = payload;
+    this.character = character;
+    this.onExit = onExit;
+    this.screen = document.querySelector('#game-screen');
+    this.keys = new Set();
+    this.players = new Map();
+    this.selfId = socket.id;
+    this.ended = false;
+    this.finished = false;
+    this.lastAttack = false;
+    this.lastInput = 0;
+    this.setUpScreen();
+    this.setUpScene();
+    this.bindInput();
+    payload.players.forEach(player => this.upsertPlayer(player));
+    this.onState = state => this.updateState(state);
+    this.socket.on('match:state', this.onState);
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.screen);
+    this.resize();
+    this.loop = this.loop.bind(this);
+    this.animationFrame = requestAnimationFrame(this.loop);
+  }
+
+  setUpScreen() {
+    this.screen.innerHTML = `
+      <div class="game-world" id="game-world"></div>
+      <div class="game-topbar">
+        <button class="game-exit" id="exit-game" type="button">EXIT MATCH</button>
+        <div class="game-brand">SORCERER <b>SHOWDOWN</b><small>LIVE ARENA · 10 PLAYER CAPACITY</small></div>
+        <div class="game-live"><i></i> LIVE</div>
+      </div>
+      <div class="fight-message" id="fight-message">FIGHT!</div>
+      <div class="game-bottom">
+        <div class="game-status" id="game-status"></div>
+        <div class="game-abilities">
+          <button class="ability-button" id="network-basic" type="button"><span class="ability-key">J</span><b>Basic Attack</b><small>READY</small></button>
+          <button class="ability-button" id="network-skill" type="button"><span class="ability-key">1</span><b>Skill</b><small>READY</small></button>
+        </div>
+        <div class="game-controls">WASD MOVE <span>J / CLICK ATTACK</span> <span>1–4 SKILLS</span></div>
+      </div>`;
+    this.world = $('#game-world', this.screen);
+    $('#exit-game', this.screen).addEventListener('click', () => this.exit());
+  }
+
+  setUpScene() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x080d18);
+    this.scene.fog = new THREE.Fog(0x080d18, 30, 65);
+    this.camera = new THREE.PerspectiveCamera(43, 1, 0.1, 100);
+    this.camera.position.set(0, 11, 24);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.world.appendChild(this.renderer.domElement);
+
+    this.scene.add(new THREE.HemisphereLight(0xb6d5ff, 0x1b1827, 2.2));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+    keyLight.position.set(-7, 14, 8);
+    this.scene.add(keyLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(21, 64),
+      new THREE.MeshStandardMaterial({ color: 0x263344, roughness: 0.86, metalness: 0.1 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.1;
+    this.scene.add(ground);
+
+    const grid = new THREE.GridHelper(34, 34, 0x52728a, 0x35485c);
+    grid.position.y = -0.02;
+    this.scene.add(grid);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(17, 0.12, 8, 64),
+      new THREE.MeshStandardMaterial({ color: 0x55caff, emissive: 0x168ac4, emissiveIntensity: 1 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.02;
+    this.scene.add(ring);
+
+    for (let index = 0; index < 8; index += 1) {
+      const angle = index / 8 * Math.PI * 2;
+      const building = new THREE.Mesh(
+        new THREE.BoxGeometry(5, 4 + (index % 3) * 2, 5),
+        new THREE.MeshStandardMaterial({ color: 0x28394b, roughness: 0.78 })
+      );
+      building.position.set(Math.cos(angle) * 23, building.geometry.parameters.height / 2 - 0.1, Math.sin(angle) * 23);
+      this.scene.add(building);
+    }
+  }
+
+  upsertPlayer(player) {
+    let fighter = this.players.get(player.id);
+    if (!fighter) {
+      const color = MULTIPLAYER_COLORS[player.fighter] || 0x1679bd;
+      const root = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 1.18, 0.56),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.56, metalness: 0.12 })
+      );
+      body.position.y = 1.38;
+      root.add(body);
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.7, 0.7, 0.68),
+        new THREE.MeshStandardMaterial({ color: 0xe7c99e, roughness: 0.78 })
+      );
+      head.position.y = 2.28;
+      root.add(head);
+      const marker = new THREE.Mesh(
+        new THREE.RingGeometry(0.9, 1.05, 24),
+        new THREE.MeshBasicMaterial({ color: player.id === this.selfId ? 0x74dcff : 0xffffff, side: THREE.DoubleSide })
+      );
+      marker.rotation.x = -Math.PI / 2;
+      marker.position.y = 0.02;
+      root.add(marker);
+      this.scene.add(root);
+      fighter = { root, body, head, state: player };
+      this.players.set(player.id, fighter);
+    }
+    fighter.state = player;
+  }
+
+  updateState(state) {
+    const ids = new Set(state.players.map(player => player.id));
+    for (const [id, fighter] of this.players) {
+      if (!ids.has(id)) {
+        this.scene.remove(fighter.root);
+        this.players.delete(id);
+      }
+    }
+    state.players.forEach(player => this.upsertPlayer(player));
+    const alive = state.players.filter(player => !player.dead).length;
+    const self = state.players.find(player => player.id === this.selfId);
+    const status = [];
+    if (self) status.push(`${self.name} · ${Math.max(0, self.hp)} / ${self.maxHp} HP`);
+    status.push(`${alive}/${state.players.length} ALIVE`);
+    $('#game-status', this.screen).textContent = status.join('  ·  ');
+
+    if (self?.dead && !this.finished) {
+      this.finished = true;
+      $('#fight-message', this.screen).textContent = 'YOU WERE ELIMINATED';
+      $('#fight-message', this.screen).classList.remove('fade');
+    } else if (alive === 1 && self && !self.dead && !this.finished) {
+      this.finished = true;
+      $('#fight-message', this.screen).textContent = 'VICTORY!';
+      $('#fight-message', this.screen).classList.remove('fade');
+    }
+  }
+
+  bindInput() {
+    this.onKeyDown = event => {
+      const key = event.key.toLowerCase();
+      if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) event.preventDefault();
+      this.keys.add(key);
+      if (event.repeat || this.finished) return;
+      if (key === 'j') this.lastAttack = true;
+      if (/^[1-4]$/.test(key)) this.networkSkill = Number(key) - 1;
+    };
+    this.onKeyUp = event => this.keys.delete(event.key.toLowerCase());
+    this.onBlur = () => this.keys.clear();
+    this.onPointerDown = event => {
+      if (event.button === 0 && event.target === this.renderer.domElement) this.lastAttack = true;
+    };
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    $('#network-basic', this.screen).addEventListener('click', () => { this.lastAttack = true; });
+    $('#network-skill', this.screen).addEventListener('click', () => { this.networkSkill = 0; });
+  }
+
+  resize() {
+    if (!this.renderer || !this.world) return;
+    const width = Math.max(1, this.world.clientWidth);
+    const height = Math.max(1, this.world.clientHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  loop() {
+    if (this.ended) return;
+    this.animationFrame = requestAnimationFrame(this.loop);
+
+    const x = Number(this.keys.has('d')) - Number(this.keys.has('a'));
+    const z = Number(this.keys.has('s')) - Number(this.keys.has('w'));
+    const now = performance.now();
+    if (now - this.lastInput > 50) {
+      this.socket.emit('match:input', {
+        x,
+        z,
+        attack: this.lastAttack,
+        skill: this.networkSkill ?? null
+      });
+      this.lastAttack = false;
+      this.networkSkill = null;
+      this.lastInput = now;
+    }
+
+    for (const fighter of this.players.values()) {
+      const state = fighter.state;
+      fighter.root.position.set(state.x, state.dead ? 0.35 : 0, state.z);
+      fighter.root.rotation.y = state.angle || 0;
+      fighter.root.rotation.x = state.dead ? -Math.PI / 2 : 0;
+      fighter.body.material.opacity = state.dead ? 0.35 : 1;
+      fighter.body.material.transparent = state.dead;
+    }
+
+    const midpoint = this.players.get(this.selfId)?.root.position.clone() || new THREE.Vector3();
+    this.camera.position.lerp(new THREE.Vector3(midpoint.x * 0.35, 11, 24 + midpoint.z * 0.2), 0.08);
+    this.camera.lookAt(midpoint.x, 1, midpoint.z);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  exit() {
+    if (this.ended) return;
+    this.ended = true;
+    cancelAnimationFrame(this.animationFrame);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.socket.off('match:state', this.onState);
+    this.resizeObserver.disconnect();
+    this.renderer.dispose();
+    this.onExit();
+  }
+}
+
+export function startMultiplayerFight(socket, payload, character, onExit) {
+  return new MultiplayerFight(socket, payload, character, onExit);
+}

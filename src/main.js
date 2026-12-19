@@ -1,7 +1,7 @@
 
 import * as THREE from 'three';
 import { io } from 'socket.io-client';
-import { startSoloFight } from './game.js';
+import { startSoloFight, startMultiplayerFight } from './game.js';
 import './style.css';
 
 let firebaseSdk = null;
@@ -49,6 +49,7 @@ let selectedFighter =
   fighterCards[0]?.dataset.fighter ||
   'void-mage';
 let soloFight = null;
+let multiplayerFight = null;
 let roomCapacity = 10;
 
 function fighterDisplayName(id) {
@@ -333,9 +334,22 @@ function updateRoomMembers(members) {
       .join(' · ');
 }
 
-socket.on('match:started', () =>
-  toast('Match starting! Multiplayer combat is the next development stage.')
-);
+socket.on('match:started', payload => {
+  $('#room-modal').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#game-screen').classList.remove('hidden');
+  multiplayerFight = startMultiplayerFight(
+    socket,
+    payload,
+    fighterDisplayName(selectedFighter),
+    () => {
+      multiplayerFight = null;
+      $('#game-screen').classList.add('hidden');
+      $('#game-screen').replaceChildren();
+      $('#app').classList.remove('hidden');
+    }
+  );
+});
 
 socket.on('friend:notice', message => toast(message));
 
