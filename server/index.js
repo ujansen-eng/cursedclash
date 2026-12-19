@@ -20,6 +20,157 @@ const MAX_PLAYERS = 10;
 const rooms = new Map();
 const players = new Map();
 const validFighters = new Set(['void-mage', 'brawler', 'gambler']);
+const matchLoops = new Map();
+
+const fighterStats = {
+  'void-mage': { hp: 900, move: 6.5, basic: 35, color: 0x1679bd },
+  brawler: { hp: 1100, move: 7.5, basic: 45, color: 0xe87b2d },
+  gambler: { hp: 1000, move: 6.8, basic: 40, color: 0x2abe72 }
+};
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function stopMatch(room) {
+  if (room.matchInterval) {
+    clearInterval(room.matchInterval);
+    room.matchInterval = null;
+  }
+  matchLoops.delete(room.id);
+  if (room.match) room.match.started = false;
+}
+
+function startMatch(socket, room) {
+  if (!room || room.ownerId !== socket.id) {
+    socket.emit('room:error', 'Only the room owner can start.');
+    return;
+  }
+  if (room.members.size < 2) {
+    socket.emit('room:error', 'Waiting for another player.');
+    return;
+  }
+  if (room.match?.started) return;
+
+  const entries = [...room.members.entries()];
+  const matchPlayers = new Map();
+  entries.forEach(([socketId, member], index) => {
+    const fighterId = cleanFighter(member.fighter);
+    const stats = fighterStats[fighterId];
+    const angle = (index / entries.length) * Math.PI * 2;
+    const radius = entries.length > 1 ? 8 : 0;
+    matchPlayers.set(socketId, {
+      id: socketId,
+      uid: member.uid,
+      name: member.name,
+      fighter: fighterId,
+      x: Math.cos(angle) * radius,
+      z: Math.sin(angle) * radius,
+      hp: stats.hp,
+      maxHp: stats.hp,
+      move: stats.move,
+      basic: stats.basic,
+      dead: false,
+      angle,
+      attackCooldown: 0,
+      skillCooldown: [0, 0, 0, 0],
+      input: { x: 0, z: 0, attack: false, skill: null }
+    });
+  });
+
+  room.match = { started: true, players: matchPlayers };
+  io.to(room.id).emit('match:started', {
+    roomId: room.id,
+    players: [...matchPlayers.values()].map(player => ({
+      id: player.id,
+      name: player.name,
+      fighter: player.fighter,
+      x: player.x,
+      z: player.z,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      dead: player.dead
+    }))
+  });
+
+  let last = Date.now();
+  const interval = setInterval(() => {
+    if (!room.match?.started) return;
+    const now = Date.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    for (const player of matchPlayers.values()) {
+      player.attackCooldown = Math.max(0, player.attackCooldown - dt);
+      player.skillCooldown = player.skillCooldown.map(value => Math.max(0, value - dt));
+      if (player.dead) continue;
+
+      const input = player.input;
+      let x = clamp(Number(input.x) || 0, -1, 1);
+      let z = clamp(Number(input.z) || 0, -1, 1);
+      if (x !== 0 || z !== 0) {
+        const length = Math.hypot(x, z) || 1;
+        x /= length;
+        z /= length;
+        player.x += x * player.move * dt;
+        player.z += z * player.move * dt;
+        const radius = Math.hypot(player.x, player.z);
+        if (radius > 17) {
+          player.x *= 17 / radius;
+          player.z *= 17 / radius;
+        }
+        player.angle = Math.atan2(x, z);
+      }
+
+      if (input.attack && player.attackCooldown <= 0) {
+        player.attackCooldown = 0.42;
+        for (const target of matchPlayers.values()) {
+          if (target.id === player.id || target.dead) continue;
+          if (Math.hypot(target.x - player.x, target.z - player.z) <= 2.8) {
+            target.hp = Math.max(0, target.hp - player.basic);
+            if (target.hp <= 0) target.dead = true;
+          }
+        }
+      }
+
+      const skillIndex = Number(input.skill);
+      if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3) {
+        if (player.skillCooldown[skillIndex] <= 0) {
+          const cooldowns = [2.5, 5, 7, 14];
+          player.skillCooldown[skillIndex] = cooldowns[skillIndex];
+          const damage = [55, 90, 75, 160][skillIndex];
+          for (const target of matchPlayers.values()) {
+            if (target.id === player.id || target.dead) continue;
+            if (Math.hypot(target.x - player.x, target.z - player.z) <= (skillIndex === 3 ? 6 : 4.5)) {
+              target.hp = Math.max(0, target.hp - damage);
+              if (target.hp <= 0) target.dead = true;
+            }
+          }
+        }
+      }
+      input.attack = false;
+      input.skill = null;
+    }
+
+    io.to(room.id).emit('match:state', {
+      players: [...matchPlayers.values()].map(player => ({
+        id: player.id,
+        name: player.name,
+        fighter: player.fighter,
+        x: Number(player.x.toFixed(3)),
+        z: Number(player.z.toFixed(3)),
+        hp: player.hp,
+        maxHp: player.maxHp,
+        dead: player.dead,
+        angle: Number(player.angle.toFixed(3)),
+        attackCooldown: Number(player.attackCooldown.toFixed(2)),
+        skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
+      }))
+    });
+  }, 50);
+  room.matchInterval = interval;
+  matchLoops.set(room.id, interval);
+}
 
 function makeCode() {
   return randomBytes(3).toString('hex').toUpperCase();
@@ -74,6 +225,7 @@ function leaveRoom(socket) {
 
     if (room.members.size === 0) {
       rooms.delete(roomId);
+      stopMatch(room);
     } else {
       if (room.ownerId === socket.id) {
         room.ownerId = room.members.keys().next().value;
@@ -210,18 +362,20 @@ io.on('connection', socket => {
 
   socket.on('room:start', () => {
     const room = rooms.get(socket.data.roomId);
+    startMatch(socket, room);
+  });
 
-    if (!room || room.ownerId !== socket.id) {
-      socket.emit('room:error', 'Only the room owner can start.');
-      return;
-    }
-
-    if (room.members.size < 2) {
-      socket.emit('room:error', 'Waiting for another player.');
-      return;
-    }
-
-    io.to(room.id).emit('match:started');
+  socket.on('match:input', input => {
+    const roomId = socket.data.roomId;
+    const room = rooms.get(roomId);
+    const player = room?.match?.players?.get(socket.id);
+    if (!player || player.dead) return;
+    player.input = {
+      x: clamp(Number(input?.x) || 0, -1, 1),
+      z: clamp(Number(input?.z) || 0, -1, 1),
+      attack: Boolean(input?.attack),
+      skill: Number.isInteger(input?.skill) ? input.skill : null
+    };
   });
 
   socket.on('friend:request', () => {
