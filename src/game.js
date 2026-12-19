@@ -24,7 +24,7 @@ const ROSTER = {
     skills: [
       { name: 'Dash Punch', kind: 'dash', cd: 4, damage: 80, speed: 34, color: 0xff8a38 },
       { name: 'Ground Slam', kind: 'slam', cd: 8, damage: 120, radius: 5, color: 0xa56737, knock: 10, stun: 1 },
-      { name: 'Black Flash', kind: 'blackflash', cd: 9, color: 0xff1838 },
+      { name: 'Overdrive Hit', kind: 'crit', cd: 9, damage: 90, bonus: 45, color: 0xff384e },
       { name: 'Flurry', kind: 'flurry', cd: 14, damage: 260, hits: 6, color: 0xffdf46 }
     ]
   },
@@ -334,6 +334,7 @@ class SoloFight {
       wantBlock: false, barrierCooldown: 0, counterTimer: 0, buffTimer: 0, zoneTimer: 0,
       flashTimer: 0, basicCooldown: 0, combo: 0, comboTimer: 0, lastHitTime: -99,
       blackFlashChain: 0, blackFlashChainTimer: 0, blackFlashNextIn: 0, blackFlashQueued: false,
+      blackFlashVariantTimer: 0, blackFlashVariantReadyIn: 0, blackFlashVariantQueued: false,
       blackFlashOutlineTimer: 0,
       clock: 0, spark: false, pity: 0, dashTimer: 0, dashDamage: 0, dashHit: false,
       flurryTimer: 0, flurryHits: 0, fusionTimer: 0, fusionSkill: null,
@@ -614,6 +615,9 @@ class SoloFight {
     fighter.blackFlashChainTimer = 0;
     fighter.blackFlashNextIn = 0;
     fighter.blackFlashQueued = false;
+    fighter.blackFlashVariantTimer = 0;
+    fighter.blackFlashVariantReadyIn = 0;
+    fighter.blackFlashVariantQueued = false;
     fighter.blackFlashOutlineTimer = 0;
     fighter.blackFlashOutline.visible = false;
     fighter.cooldowns = [0, 0, 0, 0];
@@ -764,15 +768,23 @@ class SoloFight {
       fighter.blackFlashQueued = true;
       return;
     }
-    if (fighter.blackFlashChain === 0 && fighter.cooldowns[2] > 0) return;
+    if (fighter.blackFlashChain === 0) {
+      if (fighter.blackFlashVariantTimer <= 0) return;
+      if (fighter.blackFlashVariantReadyIn > 0) {
+        fighter.blackFlashVariantQueued = true;
+        return;
+      }
+    }
 
     const target = fighter.opponent;
     const direction = this.directionTo(fighter);
     fighter.velocity.add(direction.clone().multiplyScalar(7));
-    if (target.dead || !this.inReach(fighter, 4.5, 2.2)) {
+    if (target.dead || !this.inReach(fighter, 7.5, 2.2)) {
       fighter.blackFlashChain = 0;
       fighter.blackFlashChainTimer = 0;
       fighter.blackFlashQueued = false;
+      fighter.blackFlashVariantTimer = 0;
+      fighter.blackFlashVariantQueued = false;
       fighter.cooldowns[2] = skill.cd;
       return;
     }
@@ -787,6 +799,8 @@ class SoloFight {
       fighter.blackFlashChain = 0;
       fighter.blackFlashChainTimer = 0;
       fighter.blackFlashQueued = false;
+      fighter.blackFlashVariantTimer = 0;
+      fighter.blackFlashVariantQueued = false;
       fighter.cooldowns[2] = skill.cd;
       return;
     }
@@ -803,6 +817,9 @@ class SoloFight {
     }
 
     fighter.blackFlashQueued = false;
+    fighter.blackFlashVariantTimer = 0;
+    fighter.blackFlashVariantReadyIn = 0;
+    fighter.blackFlashVariantQueued = false;
     if (backHit && chainHit < 4) {
       fighter.blackFlashChain = chainHit;
       fighter.blackFlashChainTimer = BLACK_FLASH_CHAIN_WINDOW;
@@ -820,7 +837,8 @@ class SoloFight {
     if (fighter.dead || fighter.stun > 0 || fighter.blocking) return;
     const skill = fighter.data.skills[index];
     if (!skill) return;
-    if (skill.kind === 'blackflash') {
+    if (skill.kind === 'crit' &&
+        (fighter.blackFlashChain > 0 || fighter.blackFlashVariantTimer > 0)) {
       this.castBlackFlash(fighter, skill);
       return;
     }
@@ -875,9 +893,19 @@ class SoloFight {
       case 'crit':
         fighter.velocity.add(direction.clone().multiplyScalar(10));
         if (this.inReach(fighter, 4.5, 2.2)) {
-          this.hurt(fighter.opponent, this.damageAmount(fighter, skill.damage + fighter.combo * skill.bonus), direction.multiplyScalar(14), 0.6, fighter);
+          const target = fighter.opponent;
+          const hpBefore = target.hp;
+          this.hurt(target, this.damageAmount(fighter, skill.damage + fighter.combo * skill.bonus),
+            direction.multiplyScalar(14), 0.6, fighter);
           fighter.combo = 0;
-          this.burst(fighter.opponent.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 2.5, 0xffffff);
+          this.burst(target.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 2.5, 0xffffff);
+          if (target.hp < hpBefore && !target.dead) {
+            fighter.blackFlashVariantTimer = BLACK_FLASH_CHAIN_WINDOW;
+            fighter.blackFlashVariantReadyIn = BLACK_FLASH_CHAIN_DELAY;
+            fighter.blackFlashVariantQueued = false;
+            fighter.cooldowns[index] = 0;
+            if (fighter.isPlayer) this.say('OVERDRIVE HIT · TAP 3');
+          }
         }
         break;
       case 'flurry':
@@ -979,9 +1007,21 @@ class SoloFight {
       if (fighter.blackFlashChainTimer <= 0) {
         fighter.blackFlashChain = 0;
         fighter.blackFlashQueued = false;
+        fighter.blackFlashVariantTimer = 0;
+        fighter.blackFlashVariantQueued = false;
         fighter.cooldowns[2] = fighter.data.skills[2].cd;
       } else if (fighter.blackFlashQueued && fighter.blackFlashNextIn <= 0) {
         fighter.blackFlashQueued = false;
+        this.castBlackFlash(fighter, fighter.data.skills[2]);
+      }
+    } else if (fighter.blackFlashVariantTimer > 0) {
+      fighter.blackFlashVariantTimer = Math.max(0, fighter.blackFlashVariantTimer - dt);
+      fighter.blackFlashVariantReadyIn = Math.max(0, fighter.blackFlashVariantReadyIn - dt);
+      if (fighter.blackFlashVariantTimer <= 0) {
+        fighter.blackFlashVariantQueued = false;
+        fighter.cooldowns[2] = fighter.data.skills[2].cd;
+      } else if (fighter.blackFlashVariantQueued && fighter.blackFlashVariantReadyIn <= 0) {
+        fighter.blackFlashVariantQueued = false;
         this.castBlackFlash(fighter, fighter.data.skills[2]);
       }
     }
@@ -1148,12 +1188,16 @@ class SoloFight {
     $('#player-hp-text', this.screen).textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`;
     this.player.cooldownElements.forEach((button, index) => {
       const cooldown = this.player.cooldowns[index];
-      const isBlackFlash = this.player.data.skills[index].kind === 'blackflash';
-      const chainCount = isBlackFlash ? this.player.blackFlashChain : 0;
+      const isOverdrive = this.player.data.skills[index].name === 'Overdrive Hit';
+      const chainCount = isOverdrive ? this.player.blackFlashChain : 0;
+      const variantOpen = isOverdrive && this.player.blackFlashVariantTimer > 0;
       $('small', button).textContent = chainCount > 0 ? `CHAIN ${chainCount}/4` :
-        cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
-      button.disabled = (cooldown > 0 && chainCount === 0) || this.player.dead;
-      button.classList.toggle('cooling', cooldown > 0);
+        variantOpen ? this.player.blackFlashVariantReadyIn > 0
+          ? `WAIT ${this.player.blackFlashVariantReadyIn.toFixed(1)}s`
+          : 'BLACK FLASH · 3'
+          : cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
+      button.disabled = (cooldown > 0 && chainCount === 0 && !variantOpen) || this.player.dead;
+      button.classList.toggle('cooling', cooldown > 0 && chainCount === 0 && !variantOpen);
     });
     $('#solo-evasive-charge', this.screen).textContent = this.player.evasiveCharges ? 'READY' : 'EMPTY';
     $('#solo-evasive-meter', this.screen).style.width = `${this.player.evasiveCharges * 100}%`;
@@ -1497,6 +1541,7 @@ class MultiplayerFight {
   showCombatFx(effect) {
     if (!effect || typeof effect.type !== 'string') return;
     const color = effect.type === 'blackflash' ? 0xff1738 :
+      effect.type === 'overdrive' ? 0xe87b2d :
       effect.blocked ? 0x75eaff :
       MULTIPLAYER_COLORS[effect.fighter] || 0xffdf75;
     const group = new THREE.Group();
@@ -1519,6 +1564,9 @@ class MultiplayerFight {
       addRing(effect.x, effect.z, 0.85);
       const attacker = this.players.get(effect.id);
       if (attacker) attacker.attackUntil = performance.now() + 220;
+    } else if (effect.type === 'overdrive') {
+      addRing(effect.x, effect.z, 2.4, 0xffffff);
+      addRing(effect.x, effect.z, 2.8, 0xe87b2d, 0.14);
     } else if (effect.type === 'blackflash') {
       const radius = effect.chainHit === 4 ? 3.2 : 2.2;
       addRing(effect.x, effect.z, radius, 0x09070b);
@@ -1584,12 +1632,16 @@ class MultiplayerFight {
       $('#network-ultimate-meter', this.screen).style.width = `${clamp(self.ultimateMeter || 0, 0, 100)}%`;
       this.skillCooldownElements.forEach((button, index) => {
         const cooldown = Math.max(0, self.skillCooldown?.[index] || 0);
-        const isBlackFlash = self.fighter === 'brawler' && index === 2;
-        const chainCount = isBlackFlash ? self.blackFlashChain || 0 : 0;
+        const isOverdrive = self.fighter === 'brawler' && index === 2;
+        const chainCount = isOverdrive ? self.blackFlashChain || 0 : 0;
+        const variantOpen = isOverdrive && self.blackFlashVariantOpen;
         $('small', button).textContent = chainCount > 0 ? `CHAIN ${chainCount}/4` :
-          cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
-        button.disabled = (cooldown > 0 && chainCount === 0) || self.dead;
-        button.classList.toggle('cooling', cooldown > 0);
+          variantOpen ? self.blackFlashVariantReadyIn > 0
+            ? `WAIT ${self.blackFlashVariantReadyIn.toFixed(1)}s`
+            : 'BLACK FLASH · 3'
+            : cooldown > 0 ? `${cooldown.toFixed(1)}s` : 'READY';
+        button.disabled = (cooldown > 0 && chainCount === 0 && !variantOpen) || self.dead;
+        button.classList.toggle('cooling', cooldown > 0 && chainCount === 0 && !variantOpen);
       });
       if (self.ultimateType && self.ultimateType !== this.lastUltimateType) {
         const message = $('#fight-message', this.screen);

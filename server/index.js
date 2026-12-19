@@ -33,6 +33,7 @@ const BLACK_FLASH_CHAIN_DAMAGE = [60, 85, 115, 200];
 const BLACK_FLASH_FRONT_DAMAGE = 130;
 const BLACK_FLASH_CHAIN_DELAY = 240;
 const BLACK_FLASH_CHAIN_WINDOW = 850;
+const BLACK_FLASH_SKILL_COOLDOWN = 7;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -70,6 +71,9 @@ function makeMatchPlayer(id, member, x, z, angle) {
     blackFlashUntil: 0,
     blackFlashReadyAt: 0,
     blackFlashQueued: false,
+    blackFlashVariantUntil: 0,
+    blackFlashVariantReadyAt: 0,
+    overdriveQueued: false,
     stun: 0,
     blocking: false,
     evasiveCharges: 0,
@@ -159,6 +163,10 @@ function serializeMatchPlayer(player) {
     jackpotUntil: player.jackpotUntil,
     angle: Number(player.angle.toFixed(3)),
     blackFlashChain: player.blackFlashChain || 0,
+    blackFlashVariantOpen: player.blackFlashVariantUntil > Date.now(),
+    blackFlashVariantReadyIn: player.blackFlashVariantUntil > Date.now()
+      ? Math.max(0, Number(((player.blackFlashVariantReadyAt - Date.now()) / 1000).toFixed(2)))
+      : 0,
     skillCooldown: player.skillCooldown.map(value => Number(value.toFixed(2)))
   };
 }
@@ -193,6 +201,9 @@ function respawnPlayer(player, now) {
   player.blackFlashUntil = 0;
   player.blackFlashReadyAt = 0;
   player.blackFlashQueued = false;
+  player.blackFlashVariantUntil = 0;
+  player.blackFlashVariantReadyAt = 0;
+  player.overdriveQueued = false;
   player.stun = 0;
   player.blocking = false;
   player.evasiveCharges = 0;
@@ -246,9 +257,39 @@ function isBehindTarget(attacker, target) {
   return (dx * facingX + dz * facingZ) / distance < -0.35;
 }
 
+function resolveOverdriveHit(room, player, matchPlayers, now) {
+  const damage = 75 * (player.jackpotUntil > now ? 1.5 :
+    player.ultimateType === 'void-mage' ? 1.5 : 1);
+  const hits = [];
+  player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
+  for (const target of matchPlayers.values()) {
+    if (target.id === player.id || target.dead) continue;
+    if (Math.hypot(target.x - player.x, target.z - player.z) > 4.5) continue;
+    const blocked = target.input.block && target.stun <= 0;
+    if (damagePlayer(target, damage, now, player) > 0) {
+      if (!blocked) target.stun = Math.max(target.stun, 0.4);
+      hits.push({ x: target.x, z: target.z, blocked });
+    }
+  }
+  emitCombatFx(room, {
+    type: 'overdrive',
+    id: player.id,
+    fighter: player.fighter,
+    x: player.x,
+    z: player.z,
+    angle: player.angle,
+    hits
+  });
+  if (hits.length > 0) {
+    player.blackFlashVariantUntil = now + BLACK_FLASH_CHAIN_WINDOW;
+    player.blackFlashVariantReadyAt = now + BLACK_FLASH_CHAIN_DELAY;
+    player.skillCooldown[2] = 0;
+  }
+}
+
 function resolveBlackFlash(room, player, matchPlayers, now) {
   let target = null;
-  let nearestDistance = 4.5;
+  let nearestDistance = 7.5;
   for (const candidate of matchPlayers.values()) {
     if (candidate.id === player.id || candidate.dead) continue;
     const distance = Math.hypot(candidate.x - player.x, candidate.z - player.z);
@@ -261,7 +302,9 @@ function resolveBlackFlash(room, player, matchPlayers, now) {
     player.blackFlashChain = 0;
     player.blackFlashUntil = 0;
     player.blackFlashQueued = false;
-    player.skillCooldown[2] = 9;
+    player.blackFlashVariantUntil = 0;
+    player.blackFlashVariantReadyAt = 0;
+    player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
     return;
   }
 
@@ -275,7 +318,9 @@ function resolveBlackFlash(room, player, matchPlayers, now) {
     player.blackFlashChain = 0;
     player.blackFlashUntil = 0;
     player.blackFlashQueued = false;
-    player.skillCooldown[2] = 9;
+    player.blackFlashVariantUntil = 0;
+    player.blackFlashVariantReadyAt = 0;
+    player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
     return;
   }
 
@@ -308,6 +353,8 @@ function resolveBlackFlash(room, player, matchPlayers, now) {
   });
 
   player.blackFlashQueued = false;
+  player.blackFlashVariantUntil = 0;
+  player.blackFlashVariantReadyAt = 0;
   if (backHit && chainHit < 4) {
     player.blackFlashChain = chainHit;
     player.blackFlashUntil = now + BLACK_FLASH_CHAIN_WINDOW;
@@ -317,7 +364,7 @@ function resolveBlackFlash(room, player, matchPlayers, now) {
     player.blackFlashChain = 0;
     player.blackFlashUntil = 0;
     player.blackFlashReadyAt = 0;
-    player.skillCooldown[2] = 9;
+    player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
   }
 }
 
@@ -360,7 +407,15 @@ function startMatch(room) {
         player.blackFlashChain = 0;
         player.blackFlashReadyAt = 0;
         player.blackFlashQueued = false;
-        player.skillCooldown[2] = 9;
+        player.blackFlashVariantUntil = 0;
+        player.blackFlashVariantReadyAt = 0;
+        player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
+      } else if (player.blackFlashVariantUntil > 0 &&
+          player.blackFlashVariantUntil <= now) {
+        player.blackFlashVariantUntil = 0;
+        player.blackFlashVariantReadyAt = 0;
+        player.blackFlashQueued = false;
+        player.skillCooldown[2] = BLACK_FLASH_SKILL_COOLDOWN;
       }
       player.stun = Math.max(0, player.stun - dt);
       player.dashTimer = Math.max(0, player.dashTimer - dt);
@@ -546,20 +601,33 @@ function startMatch(room) {
       }
 
       const skillIndex = input.skill === null ? -1 : Number(input.skill);
-      const isBlackFlash = player.fighter === 'brawler' && skillIndex === 2;
-      if (isBlackFlash &&
-          (player.blackFlashChain > 0 || player.skillCooldown[2] <= 0)) {
+      const isBrawlerOverdrive = player.fighter === 'brawler' && skillIndex === 2;
+      if (isBrawlerOverdrive &&
+          (player.blackFlashChain > 0 || player.blackFlashVariantUntil > now)) {
         player.blackFlashQueued = true;
+      } else if (isBrawlerOverdrive && player.skillCooldown[2] <= 0) {
+        player.overdriveQueued = true;
       }
       if (player.fighter === 'brawler' && player.blackFlashQueued &&
           player.stun <= 0 && !player.blocking && player.dashTimer <= 0 &&
           (player.blackFlashChain > 0
             ? player.blackFlashReadyAt <= now
-            : player.skillCooldown[2] <= 0)) {
+            : player.blackFlashVariantUntil > now &&
+              player.blackFlashVariantReadyAt <= now)) {
         resolveBlackFlash(room, player, matchPlayers, now);
       }
+      if (player.fighter === 'brawler' && player.overdriveQueued) {
+        if (player.stun <= 0 && !player.blocking && player.dashTimer <= 0 &&
+            player.blackFlashChain === 0 && player.blackFlashVariantUntil <= now &&
+            player.skillCooldown[2] <= 0) {
+          player.overdriveQueued = false;
+          resolveOverdriveHit(room, player, matchPlayers, now);
+        } else if (player.stun > 0 || player.blocking || player.skillCooldown[2] > 0) {
+          player.overdriveQueued = false;
+        }
+      }
       if (Number.isInteger(skillIndex) && skillIndex >= 0 && skillIndex <= 3 &&
-          !isBlackFlash &&
+          !(player.fighter === 'brawler' && skillIndex === 2) &&
           player.stun <= 0 && !player.blocking) {
         if (player.skillCooldown[skillIndex] <= 0) {
           const cooldowns = [2.5, 5, 7, 14];
@@ -803,9 +871,12 @@ io.on('connection', socket => {
     const player = room?.match?.players?.get(socket.id);
     if (!player) return;
     const attack = Boolean(input?.attack) || player.input.attack;
-    if (player.fighter === 'brawler' && input?.skill === 2 &&
-        (player.blackFlashChain > 0 || player.skillCooldown[2] <= 0)) {
-      player.blackFlashQueued = true;
+    if (player.fighter === 'brawler' && input?.skill === 2) {
+      if (player.blackFlashChain > 0 || player.blackFlashVariantUntil > Date.now()) {
+        player.blackFlashQueued = true;
+      } else if (player.skillCooldown[2] <= 0) {
+        player.overdriveQueued = true;
+      }
     }
     player.input = {
       x: clamp(Number(input?.x) || 0, -1, 1),
